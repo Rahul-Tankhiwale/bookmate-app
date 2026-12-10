@@ -1,0 +1,28 @@
+User-agent: *
+Allow: /
+Allow: /explore
+Allow: /books/
+Allow: /readers/
+Allow: /how-it-works
+Allow: /about
+Allow: /faq
+Allow: /contact
+
+Disallow: /dashboard
+Disallow: /my-library
+Disallow: /books/new
+Disallow: /requests/
+Disallow: /transactions
+Disallow: /history
+Disallow: /notifications
+Disallow: /profile
+Disallow: /settings
+Disallow: /admin
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+Disallow: /reset-password
+Disallow: /verify-email
+Disallow: /api/
+
+Sitemap: https://bookmate.pages.dev/sitemap.xml

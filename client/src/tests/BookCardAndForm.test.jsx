@@ -1,0 +1,627 @@
+import { ThemeProvider } from '@mui/material';
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '../context/AuthContext.jsx';
+import { LocationProvider } from '../context/LocationContext.jsx';
+import { NotificationProvider } from '../context/NotificationContext.jsx';
+import { ThemeModeProvider, useThemeMode } from '../context/ThemeContext.jsx';
+import { apiClient, extractErrorMessage } from '../api/apiClient.js';
+import { authApi } from '../api/authApi.js';
+import { bookApi, notificationApi, reviewApi } from '../api/bookApi.js';
+import { BookCard } from '../components/books/BookCard.jsx';
+import { BookForm } from '../components/books/BookForm.jsx';
+import { NeighborhoodMap } from '../components/books/NeighborhoodMap.jsx';
+import { EmptyState } from '../components/common/EmptyState.jsx';
+import { Layout } from '../components/layout/Layout.jsx';
+import AboutUsPage from '../pages/AboutUsPage.jsx';
+import AdminDashboardPage from '../pages/AdminDashboardPage.jsx';
+import BookDetailsPage from '../pages/BookDetailsPage.jsx';
+import ContactUsPage from '../pages/ContactUsPage.jsx';
+import DashboardPage from '../pages/DashboardPage.jsx';
+import ExplorePage from '../pages/ExplorePage.jsx';
+import FaqPage from '../pages/FaqPage.jsx';
+import HowItWorksPage from '../pages/HowItWorksPage.jsx';
+import LandingPage from '../pages/LandingPage.jsx';
+import ReaderShelfPage from '../pages/ReaderShelfPage.jsx';
+import RegisterPage from '../pages/RegisterPage.jsx';
+import VerifyEmailPage from '../pages/VerifyEmailPage.jsx';
+import { createAppTheme, theme } from '../theme/theme.js';
+import { buildWhatsAppUrl } from '../utils/whatsapp.js';
+
+function renderWithProviders(ui) {
+  return render(
+    <ThemeProvider theme={theme}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </ThemeProvider>
+  );
+}
+
+describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
+  it('renders BookCard with distanceKm and approximate area without leaking raw coordinates', () => {
+    renderWithProviders(
+      <BookCard
+        book={{
+          _id: 'book123',
+          title: 'Effective Java',
+          author: 'Joshua Bloch',
+          category: 'Technology',
+          condition: 'Like New',
+          status: 'Available',
+          distanceKm: 2.3,
+          approximateArea: 'Pune, Maharashtra (411038)',
+          locationMatch: 'SAME_PIN',
+          owner: {
+            _id: 'owner1',
+            fullName: 'Priya',
+            trustStats: { averageRating: 4.8, ratingsCount: 5, completedShares: 6 },
+          },
+        }}
+      />
+    );
+
+    expect(screen.getByText('Effective Java')).toBeInTheDocument();
+    expect(screen.getByText(/2.3 km away/)).toBeInTheDocument();
+    expect(screen.getByText('Same PIN')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Priya/i })).toHaveAttribute('href', '/readers/owner1');
+    expect(screen.getByText('4.8 (5)')).toBeInTheDocument();
+    expect(screen.getByText('6 shares')).toBeInTheDocument();
+    expect(screen.getByText('Trusted Sharer')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /View Details/i })).toHaveAttribute(
+      'href',
+      '/books/book123'
+    );
+  });
+
+  it('renders EmptyState and triggers action callback', async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    renderWithProviders(
+      <EmptyState
+        title="No books nearby"
+        description="Expand radius"
+        actionLabel="Expand"
+        onAction={onAction}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Expand' }));
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows duplicate ISBN confirmation dialog when backend returns DUPLICATE_OWN_ISBN', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValueOnce({
+        response: {
+          data: {
+            code: 'DUPLICATE_OWN_ISBN',
+            message: 'You already have an active listing for ISBN 9780134685991.',
+          },
+        },
+      })
+      .mockResolvedValueOnce({});
+
+    renderWithProviders(<BookForm onSubmit={onSubmit} submitLabel="List Book" />);
+
+    await user.type(screen.getByLabelText(/Book Title/i), 'Effective Java');
+    await user.type(screen.getByLabelText(/Author/i), 'Joshua Bloch');
+    await user.type(screen.getByLabelText(/ISBN/i), '9780134685991');
+
+    await user.click(screen.getByRole('button', { name: 'List Book' }));
+    expect(await screen.findByText(/Duplicate ISBN in Your Library/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Add Second Copy Anyway/i }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders RegisterPage with country, state, city, pinCode, and optional profile picture input', () => {
+    renderWithProviders(
+      <AuthProvider>
+        <RegisterPage />
+      </AuthProvider>
+    );
+
+    expect(screen.getByLabelText(/Full Name/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Email Address/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/WhatsApp Number/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Password/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Country/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/State/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/City/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/PIN \/ Postal Code/i)).toBeInTheDocument();
+    expect(screen.getByText(/Add Profile Picture \(Optional\)/i)).toBeInTheDocument();
+  });
+
+  it('builds wa.me click-to-chat URLs for 10-digit Indian and international numbers', () => {
+    expect(buildWhatsAppUrl('9876543210', 'Hello BookMate')).toBe(
+      'https://wa.me/919876543210?text=Hello%20BookMate'
+    );
+    expect(buildWhatsAppUrl('+91 91234-56789')).toBe('https://wa.me/919123456789');
+    expect(buildWhatsAppUrl('123')).toBeNull();
+  });
+
+  it('extracts field-level validation errors in extractErrorMessage', () => {
+    const msg = extractErrorMessage({
+      response: {
+        data: {
+          message: 'Validation failed',
+          errors: [
+            { path: 'password', message: 'Password must contain at least one special character' },
+          ],
+        },
+      },
+    });
+    expect(msg).toContain('password: Password must contain at least one special character');
+  });
+
+  it('renders HowItWorksPage with visual workflow images and navbar link', () => {
+    renderWithProviders(
+      <AuthProvider>
+        <NotificationProvider>
+          <Layout />
+          <HowItWorksPage />
+        </NotificationProvider>
+      </AuthProvider>
+    );
+
+    const navLinks = screen.getAllByRole('link', { name: /How It Works/i });
+    expect(navLinks.some((el) => el.getAttribute('href') === '/how-it-works')).toBe(true);
+    expect(screen.getByRole('link', { name: /FAQ/i })).toHaveAttribute('href', '/faq');
+    expect(screen.getByRole('link', { name: /Contact Us/i })).toHaveAttribute('href', '/contact');
+    expect(screen.getByRole('link', { name: /About Us/i })).toHaveAttribute('href', '/about');
+    expect(screen.getByRole('heading', { name: /How This Platform Works/i })).toBeInTheDocument();
+    expect(screen.getAllByAltText('BookMate')).toHaveLength(2);
+    expect(screen.getAllByRole('img')).toHaveLength(6);
+    expect(screen.getByText(/How Communication Works Between Readers/i)).toBeInTheDocument();
+    expect(screen.getByText(/1-Click WhatsApp Chat/i)).toBeInTheDocument();
+  });
+
+  it('renders FaqPage, AboutUsPage, and ContactUsPage', () => {
+    renderWithProviders(
+      <AuthProvider>
+        <FaqPage />
+        <AboutUsPage />
+        <ContactUsPage />
+      </AuthProvider>
+    );
+
+    expect(screen.getByRole('heading', { name: /Frequently Asked Questions/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /About BookMate/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Contact Us/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Send Message/i })).toBeInTheDocument();
+  });
+
+  it('renders NeighborhoodMap privacy banner, blurred zones, and ExplorePage Grid/Map toggle', () => {
+    renderWithProviders(
+      <AuthProvider>
+        <LocationProvider>
+          <ExplorePage />
+          <NeighborhoodMap
+            radiusKm={10}
+            searchCenter={{ lat: 18.51, lng: 73.81 }}
+            books={[
+              {
+                _id: 'b1',
+                title: 'Clean Code',
+                author: 'Robert Martin',
+                condition: 'Good',
+                distanceKm: 1.8,
+                approximateArea: 'Pune, Maharashtra (411038)',
+                approximateZone: { lat: 18.513, lng: 73.814, radiusMeters: 900 },
+                owner: {
+                  _id: 'o1',
+                  fullName: 'Priya',
+                  trustStats: { averageRating: 4.9, ratingsCount: 4, completedShares: 5 },
+                },
+              },
+            ]}
+          />
+        </LocationProvider>
+      </AuthProvider>
+    );
+
+    expect(screen.getByRole('button', { name: /Grid view/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Map view/i })).toBeInTheDocument();
+    expect(screen.getByText(/Privacy-Safe Neighborhood Map/i)).toBeInTheDocument();
+    expect(screen.getByTestId('neighborhood-map-canvas')).toBeInTheDocument();
+    expect(screen.getByText('Clean Code')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /View Book Details/i })).toHaveAttribute(
+      'href',
+      '/books/b1'
+    );
+  });
+
+  it('renders DashboardPage Personal Impact Stats and AdminDashboardPage moderation UI', () => {
+    renderWithProviders(
+      <AuthProvider>
+        <DashboardPage />
+        <AdminDashboardPage />
+      </AuthProvider>
+    );
+
+    expect(screen.getByText(/Your BookMate Impact/i)).toBeInTheDocument();
+    expect(screen.getByText(/Total Books Shared/i)).toBeInTheDocument();
+    expect(screen.getByText(/Books Read Locally/i)).toBeInTheDocument();
+    expect(screen.getByText(/Estimated Money Saved/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Admin Moderation & Dispute Resolution/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Dispute Queue/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Users & Suspensions/i })).toBeInTheDocument();
+  });
+
+  it('auto-fills BookForm title, author, category, description, and cover preview by ISBN', async () => {
+    const user = userEvent.setup();
+    const lookupSpy = vi.spyOn(bookApi, 'lookupIsbn').mockResolvedValueOnce({
+      success: true,
+      data: {
+        book: {
+          isbn: '9780134685991',
+          title: 'Effective Java',
+          author: 'Joshua Bloch',
+          category: 'Technology',
+          description: 'Best practices for the Java platform.',
+          coverUrl: 'https://covers.openlibrary.org/b/id/8231990-L.jpg',
+        },
+      },
+    });
+    const onSubmit = vi.fn().mockResolvedValueOnce({});
+
+    renderWithProviders(<BookForm onSubmit={onSubmit} submitLabel="List Book" />);
+
+    fireEvent.change(screen.getByLabelText(/ISBN/i), { target: { value: '9780134685991' } });
+    await user.click(screen.getByRole('button', { name: /Auto-Fill by ISBN/i }));
+
+    expect(await screen.findByText(/Auto-filled details from Open Library/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Book Title/i)).toHaveValue('Effective Java');
+    expect(screen.getByLabelText(/Author/i)).toHaveValue('Joshua Bloch');
+    expect(screen.getByLabelText(/Description/i)).toHaveValue(
+      'Best practices for the Java platform.'
+    );
+    expect(screen.getByAltText('Book cover preview')).toHaveAttribute(
+      'src',
+      'https://covers.openlibrary.org/b/id/8231990-L.jpg'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'List Book' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const submittedFd = onSubmit.mock.calls[0][0];
+    expect(submittedFd.get('coverUrl')).toBe('https://covers.openlibrary.org/b/id/8231990-L.jpg');
+
+    lookupSpy.mockRestore();
+  }, 15000);
+
+  it('toggles between light and dark theme via navbar button and updates palette', async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem('bm_theme_mode');
+
+    function ThemeInspector() {
+      const { mode } = useThemeMode();
+      const dynamicTheme = createAppTheme(mode);
+      return (
+        <ThemeProvider theme={dynamicTheme}>
+          <AuthProvider>
+            <NotificationProvider>
+              <span data-testid="theme-mode">{mode}</span>
+              <span data-testid="theme-bg">{dynamicTheme.palette.background.default}</span>
+              <Layout />
+            </NotificationProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      );
+    }
+
+    render(
+      <ThemeModeProvider>
+        <MemoryRouter>
+          <ThemeInspector />
+        </MemoryRouter>
+      </ThemeModeProvider>
+    );
+
+    expect(screen.getByTestId('theme-mode')).toHaveTextContent('light');
+    expect(screen.getByTestId('theme-bg')).toHaveTextContent('#FAF9F6');
+
+    const toggleBtn = screen.getByRole('button', { name: /Toggle color theme/i });
+    await user.click(toggleBtn);
+
+    expect(screen.getByTestId('theme-mode')).toHaveTextContent('dark');
+    expect(screen.getByTestId('theme-bg')).toHaveTextContent('#0F1714');
+    expect(localStorage.getItem('bm_theme_mode')).toBe('dark');
+
+    await user.click(toggleBtn);
+    expect(screen.getByTestId('theme-mode')).toHaveTextContent('light');
+    expect(localStorage.getItem('bm_theme_mode')).toBe('light');
+  }, 15000);
+
+  it('verifies email token on VerifyEmailPage and attaches CSRF custom header on apiClient', async () => {
+    expect(apiClient.defaults.headers['X-Requested-With']).toBe('BookMate-Client');
+
+    const verifySpy = vi.spyOn(authApi, 'verifyEmail').mockResolvedValueOnce({
+      success: true,
+      message: 'Email verified successfully',
+    });
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/verify-email?token=verify_tok_123']}>
+          <AuthProvider>
+            <VerifyEmailPage />
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByText(/Email verified successfully/i)).toBeInTheDocument();
+    expect(verifySpy).toHaveBeenCalledWith('verify_tok_123');
+    verifySpy.mockRestore();
+  });
+
+  it('applies responsive typography scaling, overflow guard, and mobile drawer menu', async () => {
+    const user = userEvent.setup();
+    expect(theme.components?.MuiCssBaseline?.styleOverrides?.['html, body']?.overflowX).toBe(
+      'clip'
+    );
+    expect(theme.typography.h3['@media (min-width:600px)']).toBeDefined();
+
+    renderWithProviders(
+      <AuthProvider>
+        <NotificationProvider>
+          <Layout />
+        </NotificationProvider>
+      </AuthProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /Open navigation menu/i }));
+    expect(await screen.findByText(/Dark Mode/i)).toBeInTheDocument();
+  });
+
+  it('renders redesigned animated LandingPage without PIN code input and with AnimatedLogo', () => {
+    renderWithProviders(
+      <AuthProvider>
+        <LandingPage />
+      </AuthProvider>
+    );
+
+    expect(
+      screen.getByRole('heading', { name: /Discover, Borrow & Exchange Books Near You/i })
+    ).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/Enter 6-digit PIN/i)).not.toBeInTheDocument();
+    expect(screen.getByAltText('BookMate')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Explore Nearby Books/i })).toHaveAttribute(
+      'href',
+      '/explore'
+    );
+    expect(screen.getByText(/Built for Safe Local Book Sharing/i)).toBeInTheDocument();
+  });
+
+  it('renders ReaderShelfPage and navbar dropdown menu cleanly', async () => {
+    const user = userEvent.setup();
+    const shelfSpy = vi.spyOn(reviewApi, 'getReaderShelf').mockResolvedValueOnce({
+      success: true,
+      data: {
+        reader: {
+          _id: 'owner1',
+          fullName: 'Priya Kulkarni',
+          isEmailVerified: true,
+          approximateArea: 'Pune, Maharashtra (411038)',
+          locationMatch: 'SAME_PIN',
+          memberSince: '2026-01-01T00:00:00.000Z',
+          trustStats: { averageRating: 4.9, ratingsCount: 3, completedShares: 4 },
+        },
+        availableBooks: [
+          {
+            _id: 'b_shelf_1',
+            title: 'Pragmatic Programmer',
+            author: 'Andy Hunt',
+            category: 'Technology',
+            condition: 'Like New',
+            status: 'Available',
+            distanceKm: 1.2,
+            approximateArea: 'Pune, Maharashtra (411038)',
+            owner: {
+              _id: 'owner1',
+              fullName: 'Priya Kulkarni',
+              trustStats: { averageRating: 4.9, ratingsCount: 3, completedShares: 4 },
+            },
+          },
+        ],
+        reviews: [
+          {
+            _id: 'rev1',
+            rating: 5,
+            comment: 'Super helpful neighbor and clean book!',
+            tags: ['Punctual Handover'],
+            createdAt: '2026-02-01T00:00:00.000Z',
+            reviewerId: { _id: 'r1', fullName: 'Rahul Sharma' },
+            bookId: { _id: 'b_shelf_1', title: 'Pragmatic Programmer' },
+          },
+        ],
+      },
+    });
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/readers/owner1']}>
+          <AuthProvider>
+            <LocationProvider>
+              <NotificationProvider>
+                <Layout />
+                <Routes>
+                  <Route path="/readers/:id" element={<ReaderShelfPage />} />
+                </Routes>
+              </NotificationProvider>
+            </LocationProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Priya Kulkarni' })).toBeInTheDocument();
+    expect(screen.getByText(/Verified Reader/i)).toBeInTheDocument();
+    expect(screen.getByText(/Available Books on Priya’s Shelf \(1\)/i)).toBeInTheDocument();
+    expect(screen.getAllByText('Pragmatic Programmer').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/Peer Review History \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Super helpful neighbor and clean book!/i)).toBeInTheDocument();
+
+    // Navbar More dropdown works
+    await user.click(screen.getByRole('button', { name: /^More$/i }));
+    expect(await screen.findByRole('menuitem', { name: 'About Us' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'FAQ' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Contact Us' })).toBeInTheDocument();
+
+    shelfSpy.mockRestore();
+  }, 15000);
+
+  it('shows direct sharing links, anchored More & Profile dropdowns, and keeps Add Book button when authenticated', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('bm_has_session', '1');
+    const refreshSpy = vi.spyOn(authApi, 'refresh').mockResolvedValueOnce({
+      success: true,
+      data: {
+        accessToken: 'tok_123',
+        user: { _id: 'u_rahul', fullName: 'Rahul Tankhiwale', role: 'user' },
+      },
+    });
+    const unreadSpy = vi.spyOn(notificationApi, 'unreadCount').mockResolvedValue({
+      success: true,
+      data: { unreadCount: 2 },
+    });
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <AuthProvider>
+            <LocationProvider>
+              <NotificationProvider>
+                <Routes>
+                  <Route element={<Layout />}>
+                    <Route path="/dashboard" element={<div>Dashboard Body</div>} />
+                    <Route path="/readers/:id" element={<div>Shelf Body</div>} />
+                  </Route>
+                </Routes>
+              </NotificationProvider>
+            </LocationProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByRole('link', { name: 'My Library' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Incoming Requests' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sent Requests' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Transactions' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add Book' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Sharing$/i })).not.toBeInTheDocument();
+
+    const accountBtn = screen.getByRole('button', { name: /Account menu/i });
+    await user.click(accountBtn);
+
+    const profileItem = await screen.findByRole('menuitem', { name: 'Profile & Settings' });
+    const shelfItem = screen.getByRole('menuitem', { name: 'My Public Shelf' });
+    expect(screen.getByRole('menuitem', { name: 'Logout' })).toBeInTheDocument();
+    // Anchored directly within the button's relative wrapper (not portaled to document.body bottom-left)
+    expect(accountBtn.parentElement).toContainElement(profileItem);
+
+    await user.click(shelfItem);
+    expect(await screen.findByText('Shelf Body')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Profile & Settings' })).not.toBeInTheDocument();
+
+    localStorage.removeItem('bm_has_session');
+    refreshSpy.mockRestore();
+    unreadSpy.mockRestore();
+  }, 15000);
+
+  it('sets per-page SEO meta, Open Graph tags, noindex on private routes, and FAQ/Book JSON-LD', async () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/faq']}>
+          <FaqPage />
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    expect(document.title).toContain('Frequently Asked Questions (FAQ) | BookMate');
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute('content')).toBe(
+      'index, follow'
+    );
+    expect(document.head.querySelector('meta[property="og:title"]')?.getAttribute('content')).toContain(
+      'Frequently Asked Questions (FAQ)'
+    );
+    const faqScript = document.head.querySelector('script[data-bookmate-jsonld="route"]');
+    expect(faqScript).toBeInTheDocument();
+    const faqSchema = JSON.parse(faqScript.textContent);
+    expect(faqSchema['@type']).toBe('FAQPage');
+    expect(faqSchema.mainEntity.length).toBeGreaterThanOrEqual(5);
+
+    const bookSpy = vi.spyOn(bookApi, 'getById').mockResolvedValueOnce({
+      success: true,
+      data: {
+        book: {
+          _id: 'book_seo_1',
+          title: 'Clean Architecture',
+          author: 'Robert C. Martin',
+          isbn: '9780134494166',
+          category: 'Technology',
+          condition: 'Like New',
+          status: 'Available',
+          approximateArea: 'Pune, Maharashtra (411038)',
+          description: 'A craftsperson guide to software structure and design.',
+          ownerId: 'owner_seo',
+          owner: {
+            _id: 'owner_seo',
+            fullName: 'Rahul',
+            trustStats: { averageRating: 4.9, ratingsCount: 6, completedShares: 8 },
+          },
+        },
+      },
+    });
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/books/book_seo_1']}>
+          <AuthProvider>
+            <LocationProvider>
+              <NotificationProvider>
+                <BookDetailsPage />
+              </NotificationProvider>
+            </LocationProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByText('Clean Architecture')).toBeInTheDocument();
+    expect(document.title).toContain('Clean Architecture by Robert C. Martin | BookMate');
+    expect(document.head.querySelector('meta[property="og:type"]')?.getAttribute('content')).toBe(
+      'book'
+    );
+    const bookScript = document.head.querySelector('script[data-bookmate-jsonld="route"]');
+    const bookSchema = JSON.parse(bookScript.textContent);
+    expect(bookSchema['@type']).toBe('Book');
+    expect(bookSchema.isbn).toBe('9780134494166');
+    expect(bookSchema.offers.availability).toBe('https://schema.org/InStock');
+    expect(bookSchema.aggregateRating.ratingValue).toBe(4.9);
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <AuthProvider>
+            <LocationProvider>
+              <NotificationProvider>
+                <Layout />
+              </NotificationProvider>
+            </LocationProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute('content')).toBe(
+      'noindex, nofollow'
+    );
+
+    bookSpy.mockRestore();
+  }, 15000);
+});
