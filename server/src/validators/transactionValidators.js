@@ -1,13 +1,23 @@
 import { z } from 'zod';
 import { REVIEW_TAGS } from '../models/Review.js';
 
+export const handoverSchema = {
+  body: z
+    .object({
+      otp: z.string().trim().optional().default(''),
+    })
+    .optional()
+    .default({ otp: '' }),
+};
+
 export const returnNotesSchema = {
   body: z
     .object({
       returnNotes: z.string().trim().max(500).optional().default(''),
+      otp: z.string().trim().optional().default(''),
     })
     .optional()
-    .default({ returnNotes: '' }),
+    .default({ returnNotes: '', otp: '' }),
 };
 
 export const cancelReservationSchema = {

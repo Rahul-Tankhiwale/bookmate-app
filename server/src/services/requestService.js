@@ -5,7 +5,11 @@ import { Request } from '../models/Request.js';
 import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
 import { createNotificationSafe } from './notificationService.js';
-import { expireStaleReservations } from './transactionService.js';
+import {
+  expireStaleReservations,
+  generateFourDigitOtp,
+  sanitizeTransactionForRole,
+} from './transactionService.js';
 
 export async function createRequest(requesterId, payload) {
   await expireStaleReservations();
@@ -324,6 +328,7 @@ export async function acceptRequest(ownerId, requestId) {
             requestedDurationDays: acceptedRequest.requestedDurationDays,
             status: 'Reserved',
             reservationExpiresAt: expiresAt,
+            handoverOtp: generateFourDigitOtp(),
           },
         ],
         { session }
@@ -352,7 +357,7 @@ export async function acceptRequest(ownerId, requestId) {
     actorId: ownerId,
     type: 'REQUEST_ACCEPTED',
     title: 'Request Accepted & Book Reserved',
-    message: `${ownerName} accepted your ${acceptedRequest.requestType} request for "${acceptedBookTitle}". Coordinate handover within 72 hours.`,
+    message: `${ownerName} accepted your ${acceptedRequest.requestType} request for "${acceptedBookTitle}". Coordinate handover within 72 hours using the 4-digit Handover Code on your Transactions page.`,
     relatedEntity: { entityType: 'BorrowTransaction', entityId: transactionDoc._id },
   });
 
@@ -371,7 +376,7 @@ export async function acceptRequest(ownerId, requestId) {
 
   return {
     request: acceptedRequest,
-    transaction: transactionDoc,
+    transaction: sanitizeTransactionForRole(transactionDoc, ownerId),
     closedCompetingRequests: closedCompetingRequests.length,
   };
 }

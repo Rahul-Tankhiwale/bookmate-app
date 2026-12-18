@@ -29,7 +29,11 @@ export const getTransactionById = asyncHandler(async (req, res) => {
 });
 
 export const confirmHandover = asyncHandler(async (req, res) => {
-  const transaction = await transactionService.confirmHandover(req.user.id, req.params.id);
+  const transaction = await transactionService.confirmHandover(
+    req.user.id,
+    req.params.id,
+    req.body?.otp
+  );
   res.status(200).json({
     success: true,
     message: 'Book handover confirmed',
@@ -41,7 +45,8 @@ export const initiateReturn = asyncHandler(async (req, res) => {
   const transaction = await transactionService.initiateReturn(
     req.user.id,
     req.params.id,
-    req.body?.returnNotes
+    req.body?.returnNotes,
+    req.body?.otp
   );
   res.status(200).json({
     success: true,

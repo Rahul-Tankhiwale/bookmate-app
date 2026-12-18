@@ -77,6 +77,18 @@ const borrowTransactionSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    handoverOtp: {
+      type: String,
+      default: null,
+    },
+    returnOtp: {
+      type: String,
+      default: null,
+    },
+    returnOtpVerifiedAt: {
+      type: Date,
+      default: null,
+    },
     dueDate: {
       type: Date,
       default: null,

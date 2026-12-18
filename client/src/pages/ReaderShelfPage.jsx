@@ -1,13 +1,22 @@
+import CheckIcon from '@mui/icons-material/Check';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import LocationOnOutlinedIcon from '@mui/icons-material/LocationOnOutlined';
+import QrCode2Icon from '@mui/icons-material/QrCode2';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
+import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import {
   Alert,
   Avatar,
   Box,
+  Button,
   Card,
   CardContent,
   Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Divider,
   Grid2,
   Link,
@@ -22,6 +31,7 @@ import { reviewApi } from '../api/bookApi.js';
 import { BookCard } from '../components/books/BookCard.jsx';
 import { EmptyState } from '../components/common/EmptyState.jsx';
 import { PageSeo } from '../components/common/PageSeo.jsx';
+import { QrCodeBox } from '../components/common/QrCodeBox.jsx';
 import { TrustBadge } from '../components/common/TrustBadge.jsx';
 import { useLocationContext } from '../context/LocationContext.jsx';
 
@@ -38,6 +48,8 @@ export default function ReaderShelfPage() {
   const [shelf, setShelf] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [qrOpen, setQrOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -78,6 +90,27 @@ export default function ReaderShelfPage() {
 
   const { reader, availableBooks = [], reviews = [] } = shelf;
   const firstName = reader.fullName?.split(' ')[0] || 'Reader';
+  const siteOrigin =
+    import.meta.env.VITE_SITE_URL?.trim().replace(/\/+$/, '') ||
+    (typeof window !== 'undefined' ? window.location.origin : 'https://bookmate-app.pages.dev');
+  const shelfShareUrl = `${siteOrigin}/readers/${id}`;
+  const shelfSlug = (reader.fullName || 'reader')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(
+    `Check out ${reader.fullName}'s BookMate shelf (${availableBooks.length} available book(s)) to borrow or exchange locally: ${shelfShareUrl}`
+  )}`;
+
+  const handleCopyShelfLink = async () => {
+    try {
+      await navigator.clipboard?.writeText(shelfShareUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
   const shelfJsonLd = {
     '@context': 'https://schema.org',
     '@type': 'ProfilePage',
@@ -158,6 +191,16 @@ export default function ReaderShelfPage() {
 
               <TrustBadge trustStats={reader.trustStats} />
             </Box>
+
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<QrCode2Icon />}
+              onClick={() => setQrOpen(true)}
+              sx={{ alignSelf: { xs: 'stretch', sm: 'center' }, whiteSpace: 'nowrap' }}
+            >
+              Share Shelf QR
+            </Button>
           </Stack>
         </CardContent>
       </Card>
@@ -250,6 +293,60 @@ export default function ReaderShelfPage() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={qrOpen} onClose={() => setQrOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Share {firstName}’s Public Shelf</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} alignItems="center" sx={{ pt: 0.5, textAlign: 'center' }}>
+            <Typography variant="body2" color="text.secondary">
+              Scan this QR code or share the link in your college or housing-society WhatsApp group
+              so neighbors can browse {firstName}’s available books.
+            </Typography>
+
+            <QrCodeBox
+              value={shelfShareUrl}
+              size={200}
+              alt={`${reader.fullName} BookMate Shelf QR Code`}
+              downloadFilename={`bookmate-shelf-${shelfSlug || id}.png`}
+              downloadLabel="Download QR (PNG)"
+            />
+
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ wordBreak: 'break-all', px: 1 }}
+            >
+              {shelfShareUrl}
+            </Typography>
+
+            <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="center" useFlexGap>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={copied ? <CheckIcon /> : <ContentCopyIcon />}
+                onClick={handleCopyShelfLink}
+              >
+                {copied ? 'Link Copied' : 'Copy Link'}
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                color="success"
+                startIcon={<WhatsAppIcon />}
+                component="a"
+                href={whatsappShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Share on WhatsApp
+              </Button>
+            </Stack>
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setQrOpen(false)}>Close</Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }

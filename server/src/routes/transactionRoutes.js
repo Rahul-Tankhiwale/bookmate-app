@@ -5,6 +5,7 @@ import { validateObjectId, validateRequest } from '../middleware/validateMiddlew
 import {
   cancelReservationSchema,
   createReviewSchema,
+  handoverSchema,
   returnNotesSchema,
 } from '../validators/transactionValidators.js';
 
@@ -14,7 +15,12 @@ router.use(requireAuth);
 
 router.get('/', transactionController.getTransactions);
 router.get('/:id', validateObjectId('id'), transactionController.getTransactionById);
-router.patch('/:id/handover', validateObjectId('id'), transactionController.confirmHandover);
+router.patch(
+  '/:id/handover',
+  validateObjectId('id'),
+  validateRequest(handoverSchema),
+  transactionController.confirmHandover
+);
 router.patch(
   '/:id/initiate-return',
   validateObjectId('id'),

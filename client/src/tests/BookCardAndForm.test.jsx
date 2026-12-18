@@ -9,7 +9,7 @@ import { NotificationProvider } from '../context/NotificationContext.jsx';
 import { ThemeModeProvider, useThemeMode } from '../context/ThemeContext.jsx';
 import { apiClient, extractErrorMessage } from '../api/apiClient.js';
 import { authApi } from '../api/authApi.js';
-import { bookApi, notificationApi, reviewApi } from '../api/bookApi.js';
+import { bookApi, notificationApi, reviewApi, transactionApi } from '../api/bookApi.js';
 import { BookCard } from '../components/books/BookCard.jsx';
 import { BookForm } from '../components/books/BookForm.jsx';
 import { NeighborhoodMap } from '../components/books/NeighborhoodMap.jsx';
@@ -26,6 +26,7 @@ import HowItWorksPage from '../pages/HowItWorksPage.jsx';
 import LandingPage from '../pages/LandingPage.jsx';
 import ReaderShelfPage from '../pages/ReaderShelfPage.jsx';
 import RegisterPage from '../pages/RegisterPage.jsx';
+import TransactionsPage from '../pages/TransactionsPage.jsx';
 import VerifyEmailPage from '../pages/VerifyEmailPage.jsx';
 import { createAppTheme, theme } from '../theme/theme.js';
 import { buildWhatsAppUrl } from '../utils/whatsapp.js';
@@ -623,5 +624,111 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
     );
 
     bookSpy.mockRestore();
+  }, 15000);
+
+  it('displays handover/return 4-digit OTPs, verifies OTP modals on TransactionsPage, and opens Share Shelf QR on ReaderShelfPage', async () => {
+    const user = userEvent.setup();
+    const listSpy = vi.spyOn(transactionApi, 'list').mockResolvedValue({
+      success: true,
+      data: {
+        items: [
+          {
+            _id: 'txn_b_1',
+            transactionType: 'borrow',
+            status: 'Reserved',
+            viewerRole: 'borrower',
+            reservationExpiresAt: new Date(Date.now() + 86400000).toISOString(),
+            bookId: { _id: 'b1', title: 'Clean Code' },
+            ownerId: { _id: 'o1', fullName: 'Priya' },
+            borrowerId: { _id: 'u1', fullName: 'Rahul' },
+            myHandoverOtp: '4821',
+          },
+          {
+            _id: 'txn_o_1',
+            transactionType: 'borrow',
+            status: 'Reserved',
+            viewerRole: 'owner',
+            reservationExpiresAt: new Date(Date.now() + 86400000).toISOString(),
+            bookId: { _id: 'b2', title: 'Design Patterns' },
+            ownerId: { _id: 'u1', fullName: 'Rahul' },
+            borrowerId: { _id: 'b_user', fullName: 'Amit' },
+            myHandoverOtp: null,
+          },
+        ],
+      },
+    });
+    const handoverSpy = vi.spyOn(transactionApi, 'handover').mockResolvedValueOnce({
+      success: true,
+      data: { transaction: { _id: 'txn_o_1', status: 'Borrowed', myReturnOtp: '7394' } },
+    });
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/transactions']}>
+          <AuthProvider>
+            <LocationProvider>
+              <NotificationProvider>
+                <TransactionsPage />
+              </NotificationProvider>
+            </LocationProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByText('4821')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Show QR/i }));
+    expect(await screen.findByRole('img', { name: /Handover Verification QR/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Close$/i }));
+
+    await user.click(await screen.findByRole('button', { name: /Confirm Handover/i }));
+    expect(await screen.findByText(/Verify Borrower’s Handover Code/i)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(/4-Digit Verification Code/i), '4821');
+    await user.click(screen.getByRole('button', { name: /Verify & Confirm Handover/i }));
+    expect(handoverSpy).toHaveBeenCalledWith('txn_o_1', '4821');
+
+    const shelfSpy = vi.spyOn(reviewApi, 'getReaderShelf').mockResolvedValueOnce({
+      success: true,
+      data: {
+        reader: {
+          _id: 'owner_qr',
+          fullName: 'Priya Kulkarni',
+          approximateArea: 'Pune, Maharashtra (411038)',
+          trustStats: { averageRating: 4.9, ratingsCount: 3, completedShares: 4 },
+        },
+        availableBooks: [],
+        reviews: [],
+      },
+    });
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/readers/owner_qr']}>
+          <AuthProvider>
+            <LocationProvider>
+              <NotificationProvider>
+                <Routes>
+                  <Route path="/readers/:id" element={<ReaderShelfPage />} />
+                </Routes>
+              </NotificationProvider>
+            </LocationProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    await user.click(await screen.findByRole('button', { name: /Share Shelf QR/i }));
+    expect(
+      await screen.findByRole('img', { name: /Priya Kulkarni BookMate Shelf QR Code/i })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Download QR \(PNG\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Share on WhatsApp/i })).toHaveAttribute(
+      'href',
+      expect.stringContaining('https://wa.me/')
+    );
+
+    listSpy.mockRestore();
+    handoverSpy.mockRestore();
+    shelfSpy.mockRestore();
   }, 15000);
 });

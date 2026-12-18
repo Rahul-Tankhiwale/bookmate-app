@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { Book } from '../models/Book.js';
 import { ACTIVE_TRANSACTION_STATUSES, BorrowTransaction } from '../models/BorrowTransaction.js';
@@ -7,6 +8,40 @@ import { Review } from '../models/Review.js';
 import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
 import { createNotificationSafe } from './notificationService.js';
+
+export function generateFourDigitOtp() {
+  return String(crypto.randomInt(1000, 10000));
+}
+
+function isMatchingOtp(expected, provided) {
+  const cleanExpected = String(expected || '').trim();
+  const cleanProvided = String(provided || '').trim();
+  if (!/^\d{4}$/.test(cleanExpected) || !/^\d{4}$/.test(cleanProvided)) {
+    return false;
+  }
+  return crypto.timingSafeEqual(Buffer.from(cleanExpected), Buffer.from(cleanProvided));
+}
+
+export function sanitizeTransactionForRole(txnDoc, viewerId) {
+  const raw = typeof txnDoc?.toObject === 'function' ? txnDoc.toObject() : { ...txnDoc };
+  const ownerStr = raw.ownerId?._id?.toString() || raw.ownerId?.toString();
+  const viewerRole = ownerStr === viewerId ? 'owner' : 'borrower';
+
+  const { handoverOtp, returnOtp, ...safe } = raw;
+
+  return {
+    ...safe,
+    viewerRole,
+    requiresHandoverOtp: Boolean(handoverOtp) && safe.status === 'Reserved',
+    myHandoverOtp: viewerRole === 'borrower' && safe.status === 'Reserved' ? handoverOtp || null : null,
+    requiresReturnOtp: Boolean(returnOtp) && safe.status === 'Borrowed',
+    myReturnOtp:
+      viewerRole === 'owner' && ['Borrowed', 'ReturnPending'].includes(safe.status)
+        ? returnOtp || null
+        : null,
+    returnOtpVerified: Boolean(safe.returnOtpVerifiedAt),
+  };
+}
 
 /**
  * Lazily expires any Reserved transactions past their 72-hour handover deadline.
@@ -96,21 +131,15 @@ export async function expireStaleReservations() {
 
 function enrichTransaction(txn, viewerId) {
   const now = new Date();
+  const safe = sanitizeTransactionForRole(txn, viewerId);
   const isOverdue =
-    ['Borrowed', 'ReturnPending'].includes(txn.status) &&
-    txn.dueDate &&
-    new Date(txn.dueDate) < now;
-
-  // Contact details (email/phone) are ONLY revealed for accepted/active participants
-  const viewerRole =
-    txn.ownerId?._id?.toString() === viewerId || txn.ownerId?.toString() === viewerId
-      ? 'owner'
-      : 'borrower';
+    ['Borrowed', 'ReturnPending'].includes(safe.status) &&
+    safe.dueDate &&
+    new Date(safe.dueDate) < now;
 
   return {
-    ...txn,
+    ...safe,
     isOverdue: Boolean(isOverdue),
-    viewerRole,
   };
 }
 
@@ -217,7 +246,7 @@ export async function getTransactionById(userId, transactionId) {
   };
 }
 
-export async function confirmHandover(ownerId, transactionId) {
+export async function confirmHandover(ownerId, transactionId, otp = '') {
   await expireStaleReservations();
 
   const existing = await BorrowTransaction.findById(transactionId);
@@ -227,11 +256,26 @@ export async function confirmHandover(ownerId, transactionId) {
   if (existing.ownerId.toString() !== ownerId) {
     throw new AppError(403, 'Only the book owner can confirm handover', 'FORBIDDEN');
   }
+  if (existing.status !== 'Reserved' || existing.reservationExpiresAt <= new Date()) {
+    throw new AppError(
+      409,
+      'Reservation is not active or has already expired',
+      'INVALID_HANDOVER_STATE'
+    );
+  }
+  if (existing.handoverOtp && !isMatchingOtp(existing.handoverOtp, otp)) {
+    throw new AppError(
+      400,
+      'Invalid 4-digit Handover Code. Ask the borrower to show the code on their screen.',
+      'INVALID_HANDOVER_OTP'
+    );
+  }
 
   const now = new Date();
   const dueDate = new Date(
     now.getTime() + (existing.requestedDurationDays || 14) * 24 * 60 * 60 * 1000
   );
+  const generatedReturnOtp = generateFourDigitOtp();
 
   const session = await mongoose.startSession();
   let updatedTxn;
@@ -251,6 +295,7 @@ export async function confirmHandover(ownerId, transactionId) {
             handoverConfirmedByBorrower: true,
             handoverAt: now,
             dueDate,
+            returnOtp: generatedReturnOtp,
           },
         },
         { new: true, session }
@@ -298,10 +343,10 @@ export async function confirmHandover(ownerId, transactionId) {
     relatedEntity: { entityType: 'BorrowTransaction', entityId: updatedTxn._id },
   });
 
-  return updatedTxn;
+  return sanitizeTransactionForRole(updatedTxn, ownerId);
 }
 
-export async function initiateReturn(borrowerId, transactionId, returnNotes = '') {
+export async function initiateReturn(borrowerId, transactionId, returnNotes = '', otp = '') {
   const existing = await BorrowTransaction.findById(transactionId);
   if (!existing) {
     throw new AppError(404, 'Transaction not found', 'TRANSACTION_NOT_FOUND');
@@ -309,13 +354,29 @@ export async function initiateReturn(borrowerId, transactionId, returnNotes = ''
   if (existing.borrowerId.toString() !== borrowerId) {
     throw new AppError(403, 'Only the borrower can initiate return', 'FORBIDDEN');
   }
+  if (existing.status !== 'Borrowed') {
+    throw new AppError(
+      409,
+      'Book must be in Borrowed status before marking returned',
+      'INVALID_RETURN_STATE'
+    );
+  }
+  if (existing.returnOtp && !isMatchingOtp(existing.returnOtp, otp)) {
+    throw new AppError(
+      400,
+      'Invalid 4-digit Return Code. Ask the book owner to show the Return Code on their screen.',
+      'INVALID_RETURN_OTP'
+    );
+  }
 
+  const now = new Date();
   const updated = await BorrowTransaction.findOneAndUpdate(
     { _id: transactionId, borrowerId, status: 'Borrowed' },
     {
       $set: {
         status: 'ReturnPending',
-        borrowerMarkedReturnedAt: new Date(),
+        borrowerMarkedReturnedAt: now,
+        returnOtpVerifiedAt: existing.returnOtp ? now : null,
         returnNotes,
       },
     },
@@ -346,7 +407,7 @@ export async function initiateReturn(borrowerId, transactionId, returnNotes = ''
     relatedEntity: { entityType: 'BorrowTransaction', entityId: updated._id },
   });
 
-  return updated;
+  return sanitizeTransactionForRole(updated, borrowerId);
 }
 
 export async function confirmReturn(ownerId, transactionId, returnNotes = '') {
@@ -444,7 +505,7 @@ export async function confirmReturn(ownerId, transactionId, returnNotes = '') {
     relatedEntity: { entityType: 'BorrowTransaction', entityId: updatedTxn._id },
   });
 
-  return updatedTxn;
+  return sanitizeTransactionForRole(updatedTxn, ownerId);
 }
 
 export async function cancelReservation(userId, transactionId, reason = 'Cancelled before handover') {
@@ -525,5 +586,5 @@ export async function cancelReservation(userId, transactionId, reason = 'Cancell
     relatedEntity: { entityType: 'BorrowTransaction', entityId: updatedTxn._id },
   });
 
-  return updatedTxn;
+  return sanitizeTransactionForRole(updatedTxn, userId);
 }

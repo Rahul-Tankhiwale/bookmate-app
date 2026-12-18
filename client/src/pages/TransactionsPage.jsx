@@ -1,4 +1,7 @@
+import QrCode2Icon from '@mui/icons-material/QrCode2';
+import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
+import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import {
   Alert,
@@ -28,6 +31,7 @@ import { useLocation } from 'react-router-dom';
 import { extractErrorMessage } from '../api/apiClient.js';
 import { disputeApi, transactionApi } from '../api/bookApi.js';
 import { EmptyState } from '../components/common/EmptyState.jsx';
+import { QrCodeBox, QrScannerDialog } from '../components/common/QrCodeBox.jsx';
 import { useNotifications } from '../context/NotificationContext.jsx';
 import { buildWhatsAppUrl } from '../utils/whatsapp.js';
 
@@ -56,6 +60,14 @@ export default function TransactionsPage() {
   const [reviewTags, setReviewTags] = useState([]);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [busyId, setBusyId] = useState('');
+
+  const [otpModal, setOtpModal] = useState(null); // { mode: 'handover' | 'return', txn }
+  const [otpInput, setOtpInput] = useState('');
+  const [returnNotesInput, setReturnNotesInput] = useState('Returned to owner');
+  const [otpErr, setOtpErr] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [qrCodeModal, setQrCodeModal] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -86,6 +98,47 @@ export default function TransactionsPage() {
       setError(extractErrorMessage(err));
     } finally {
       setBusyId('');
+    }
+  };
+
+  const openOtpModal = (mode, txn) => {
+    setOtpModal({ mode, txn });
+    setOtpInput('');
+    setReturnNotesInput('Returned to owner');
+    setOtpErr('');
+  };
+
+  const submitOtpVerification = async (e) => {
+    e.preventDefault();
+    if (!otpModal) return;
+    const cleanOtp = otpInput.trim();
+    if (!/^\d{4}$/.test(cleanOtp)) {
+      setOtpErr('Please enter the 4-digit verification code.');
+      return;
+    }
+
+    setOtpBusy(true);
+    setOtpErr('');
+    setError('');
+    setActionMsg('');
+    try {
+      if (otpModal.mode === 'handover') {
+        await transactionApi.handover(otpModal.txn._id, cleanOtp);
+        setActionMsg('Handover verified and confirmed! Borrowing period has started.');
+      } else {
+        await transactionApi.initiateReturn(
+          otpModal.txn._id,
+          returnNotesInput.trim() || 'Returned to owner',
+          cleanOtp
+        );
+        setActionMsg('Return code verified! Waiting for owner final confirmation.');
+      }
+      setOtpModal(null);
+      await Promise.all([load(), refreshUnreadCount()]);
+    } catch (err) {
+      setOtpErr(extractErrorMessage(err));
+    } finally {
+      setOtpBusy(false);
     }
   };
 
@@ -196,6 +249,15 @@ export default function TransactionsPage() {
                           }
                         />
                         {txn.isOverdue && <Chip label="OVERDUE" size="small" color="error" />}
+                        {txn.returnOtpVerified && txn.status === 'ReturnPending' && (
+                          <Chip
+                            icon={<VerifiedUserOutlinedIcon />}
+                            label="Return Code Verified"
+                            size="small"
+                            color="success"
+                            variant="outlined"
+                          />
+                        )}
                       </Stack>
 
                       <Typography variant="h6">{txn.bookId?.title}</Typography>
@@ -220,6 +282,87 @@ export default function TransactionsPage() {
                         <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
                           Due date: {new Date(txn.dueDate).toLocaleDateString()}
                         </Typography>
+                      )}
+                      {txn.myHandoverOtp && (
+                        <Box
+                          sx={{
+                            mt: 1.25,
+                            p: 1.25,
+                            borderRadius: 2,
+                            bgcolor: 'surface.mintBg',
+                            border: '1px solid',
+                            borderColor: 'surface.mintBorder',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 1.5,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <Box>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              Meetup Handover Code (show to owner):
+                            </Typography>
+                            <Typography variant="h6" fontWeight={800} sx={{ letterSpacing: 3, lineHeight: 1.2 }}>
+                              {txn.myHandoverOtp}
+                            </Typography>
+                          </Box>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<QrCode2Icon />}
+                            onClick={() =>
+                              setQrCodeModal({
+                                title: 'Handover Verification QR',
+                                subtitle: `Ask ${counterparty?.fullName || 'the book owner'} to scan this QR or enter code ${txn.myHandoverOtp} when handing over "${txn.bookId?.title}".`,
+                                value: `BOOKMATE:HANDOVER:${txn._id}:${txn.myHandoverOtp}`,
+                                code: txn.myHandoverOtp,
+                              })
+                            }
+                          >
+                            Show QR
+                          </Button>
+                        </Box>
+                      )}
+                      {txn.myReturnOtp && (
+                        <Box
+                          sx={{
+                            mt: 1.25,
+                            p: 1.25,
+                            borderRadius: 2,
+                            bgcolor: 'surface.warmBg',
+                            border: '1px solid',
+                            borderColor: 'surface.warmBorder',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 1.5,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <Box>
+                            <Typography variant="caption" color="surface.warmText" display="block">
+                              Return Code (show to borrower upon return):
+                            </Typography>
+                            <Typography variant="h6" fontWeight={800} sx={{ letterSpacing: 3, lineHeight: 1.2 }}>
+                              {txn.myReturnOtp}
+                            </Typography>
+                          </Box>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="warning"
+                            startIcon={<QrCode2Icon />}
+                            onClick={() =>
+                              setQrCodeModal({
+                                title: 'Return Verification QR',
+                                subtitle: `Ask ${counterparty?.fullName || 'the borrower'} to scan this QR or enter code ${txn.myReturnOtp} when returning "${txn.bookId?.title}".`,
+                                value: `BOOKMATE:RETURN:${txn._id}:${txn.myReturnOtp}`,
+                                code: txn.myReturnOtp,
+                              })
+                            }
+                          >
+                            Show QR
+                          </Button>
+                        </Box>
                       )}
                       {txn.myReview && (
                         <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
@@ -263,9 +406,7 @@ export default function TransactionsPage() {
                           variant="contained"
                           size="small"
                           disabled={busyId === txn._id}
-                          onClick={() =>
-                            runAction(txn._id, transactionApi.handover, 'Handover confirmed!')
-                          }
+                          onClick={() => openOtpModal('handover', txn)}
                         >
                           Confirm Handover
                         </Button>
@@ -276,13 +417,7 @@ export default function TransactionsPage() {
                           variant="contained"
                           size="small"
                           disabled={busyId === txn._id}
-                          onClick={() =>
-                            runAction(
-                              txn._id,
-                              (id) => transactionApi.initiateReturn(id, 'Returned to owner'),
-                              'Return initiated! Waiting for owner confirmation.'
-                            )
-                          }
+                          onClick={() => openOtpModal('return', txn)}
                         >
                           Mark as Returned
                         </Button>
@@ -459,6 +594,105 @@ export default function TransactionsPage() {
           </DialogActions>
         </form>
       </Dialog>
+
+      <Dialog open={Boolean(otpModal)} onClose={() => !otpBusy && setOtpModal(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>
+          {otpModal?.mode === 'handover'
+            ? 'Verify Borrower’s Handover Code'
+            : 'Verify Owner’s Return Code'}
+        </DialogTitle>
+        <form onSubmit={submitOtpVerification}>
+          <DialogContent>
+            <Stack spacing={2} sx={{ mt: 0.5 }}>
+              <Typography variant="body2" color="text.secondary">
+                {otpModal?.mode === 'handover'
+                  ? `Ask ${otpModal?.txn?.borrowerId?.fullName || 'the borrower'} to show their 4-digit Handover Code or QR code at meetup to confirm handing over "${otpModal?.txn?.bookId?.title}".`
+                  : `Ask ${otpModal?.txn?.ownerId?.fullName || 'the owner'} to show their 4-digit Return Code or QR code when returning "${otpModal?.txn?.bookId?.title}".`}
+              </Typography>
+
+              {otpErr && <Alert severity="error">{otpErr}</Alert>}
+
+              <Stack direction="row" spacing={1} alignItems="center">
+                <TextField
+                  label="4-Digit Verification Code"
+                  required
+                  fullWidth
+                  value={otpInput}
+                  onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="e.g. 4821"
+                  inputProps={{
+                    maxLength: 4,
+                    inputMode: 'numeric',
+                    style: { letterSpacing: 6, fontWeight: 700, fontSize: 18 },
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outlined"
+                  startIcon={<QrCodeScannerIcon />}
+                  onClick={() => setScannerOpen(true)}
+                  sx={{ whiteSpace: 'nowrap', height: 56 }}
+                >
+                  Scan QR
+                </Button>
+              </Stack>
+
+              {otpModal?.mode === 'return' && (
+                <TextField
+                  label="Return Notes (Optional)"
+                  multiline
+                  rows={2}
+                  value={returnNotesInput}
+                  onChange={(e) => setReturnNotesInput(e.target.value)}
+                  inputProps={{ maxLength: 500 }}
+                />
+              )}
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2 }}>
+            <Button onClick={() => setOtpModal(null)} disabled={otpBusy}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="contained" disabled={otpBusy}>
+              {otpBusy
+                ? 'Verifying...'
+                : otpModal?.mode === 'handover'
+                ? 'Verify & Confirm Handover'
+                : 'Verify & Mark Returned'}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      <Dialog open={Boolean(qrCodeModal)} onClose={() => setQrCodeModal(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{qrCodeModal?.title}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} alignItems="center" sx={{ pt: 0.5, textAlign: 'center' }}>
+            <Typography variant="body2" color="text.secondary">
+              {qrCodeModal?.subtitle}
+            </Typography>
+            <QrCodeBox
+              value={qrCodeModal?.value}
+              size={200}
+              alt={qrCodeModal?.title || 'BookMate Verification QR'}
+            />
+            <Chip
+              label={`Code: ${qrCodeModal?.code || ''}`}
+              color="primary"
+              sx={{ fontWeight: 700, letterSpacing: 2, fontSize: 16, px: 1 }}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setQrCodeModal(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+
+      <QrScannerDialog
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={(detectedOtp) => setOtpInput(detectedOtp)}
+      />
     </Stack>
   );
 }

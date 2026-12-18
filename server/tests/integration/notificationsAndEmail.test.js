@@ -301,12 +301,18 @@ describe('Integration: Dual-Channel Notifications (Platform + Email)', () => {
     );
 
     // Handover confirmed -> UserA gets email naming UserB & book title
+    const borrowerTxnRes = await request(app)
+      .get(`/api/v1/transactions/${txnId}`)
+      .set('Authorization', `Bearer ${userA.token}`);
+    const handoverOtp = borrowerTxnRes.body.data.transaction.myHandoverOtp;
+
     emailSpy.mockClear();
     const handoverRes = await request(app)
       .patch(`/api/v1/transactions/${txnId}/handover`)
       .set('Authorization', `Bearer ${userB.token}`)
-      .send();
+      .send({ otp: handoverOtp });
     expect(handoverRes.status).toBe(200);
+    const returnOtp = handoverRes.body.data.transaction.myReturnOtp;
     expect(emailSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         toEmail: 'usera@example.com',
@@ -320,7 +326,7 @@ describe('Integration: Dual-Channel Notifications (Platform + Email)', () => {
     const initRetRes = await request(app)
       .patch(`/api/v1/transactions/${txnId}/initiate-return`)
       .set('Authorization', `Bearer ${userA.token}`)
-      .send();
+      .send({ otp: returnOtp });
     expect(initRetRes.status).toBe(200);
     expect(emailSpy).toHaveBeenCalledWith(
       expect.objectContaining({

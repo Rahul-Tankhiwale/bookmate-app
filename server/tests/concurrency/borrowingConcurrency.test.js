@@ -251,13 +251,41 @@ describe('Concurrency & Lifecycle: Borrowing & Exchange Engine', () => {
       .send();
     expect(earlyReturn.status).toBe(409);
 
-    // Owner confirms handover
+    // Owner must NOT see borrower's handover OTP; borrower DOES see it
+    const ownerView = await request(app)
+      .get(`/api/v1/transactions/${txnId}`)
+      .set('Authorization', `Bearer ${priya.token}`);
+    expect(ownerView.body.data.transaction.myHandoverOtp).toBeNull();
+
+    const borrowerView = await request(app)
+      .get(`/api/v1/transactions/${txnId}`)
+      .set('Authorization', `Bearer ${rahul.token}`);
+    const handoverOtp = borrowerView.body.data.transaction.myHandoverOtp;
+    expect(handoverOtp).toMatch(/^\d{4}$/);
+
+    // Missing or wrong OTP must fail (400 INVALID_HANDOVER_OTP)
+    const wrongOtpHandover = await request(app)
+      .patch(`/api/v1/transactions/${txnId}/handover`)
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send({ otp: handoverOtp === '0000' ? '1111' : '0000' });
+    expect(wrongOtpHandover.status).toBe(400);
+    expect(wrongOtpHandover.body.code).toBe('INVALID_HANDOVER_OTP');
+
+    // Owner confirms handover with borrower's 4-digit OTP
     const handover = await request(app)
       .patch(`/api/v1/transactions/${txnId}/handover`)
       .set('Authorization', `Bearer ${priya.token}`)
-      .send();
+      .send({ otp: handoverOtp });
     expect(handover.status).toBe(200);
     expect(handover.body.data.transaction.status).toBe('Borrowed');
+    const returnOtp = handover.body.data.transaction.myReturnOtp;
+    expect(returnOtp).toMatch(/^\d{4}$/);
+
+    // Borrower must NOT see owner's return OTP
+    const borrowerBorrowedView = await request(app)
+      .get(`/api/v1/transactions/${txnId}`)
+      .set('Authorization', `Bearer ${rahul.token}`);
+    expect(borrowerBorrowedView.body.data.transaction.myReturnOtp).toBeNull();
 
     // Simulate dueDate passed -> book MUST stay Borrowed (never auto-returned!) with isOverdue=true
     await BorrowTransaction.findByIdAndUpdate(txnId, {
@@ -271,13 +299,22 @@ describe('Concurrency & Lifecycle: Borrowing & Exchange Engine', () => {
     const bookWhileOverdue = await Book.findById(priya.book._id);
     expect(bookWhileOverdue.status).toBe('Borrowed');
 
-    // Borrower initiates return
+    // Wrong return OTP must fail (400 INVALID_RETURN_OTP)
+    const wrongOtpReturn = await request(app)
+      .patch(`/api/v1/transactions/${txnId}/initiate-return`)
+      .set('Authorization', `Bearer ${rahul.token}`)
+      .send({ returnNotes: 'Attempt', otp: returnOtp === '9999' ? '8888' : '9999' });
+    expect(wrongOtpReturn.status).toBe(400);
+    expect(wrongOtpReturn.body.code).toBe('INVALID_RETURN_OTP');
+
+    // Borrower initiates return with owner's 4-digit return OTP
     const initRet = await request(app)
       .patch(`/api/v1/transactions/${txnId}/initiate-return`)
       .set('Authorization', `Bearer ${rahul.token}`)
-      .send({ returnNotes: 'Left with security desk' });
+      .send({ returnNotes: 'Left with security desk', otp: returnOtp });
     expect(initRet.status).toBe(200);
     expect(initRet.body.data.transaction.status).toBe('ReturnPending');
+    expect(initRet.body.data.transaction.returnOtpVerified).toBe(true);
 
     // Owner confirms return -> Completed & Book Available again
     const confRet = await request(app)
@@ -381,15 +418,22 @@ describe('Concurrency & Lifecycle: Borrowing & Exchange Engine', () => {
       .send({ rating: 5, comment: 'Too early!' });
     expect(earlyReview.status).toBe(409);
 
-    // Complete handover -> return -> confirm return
-    await request(app)
+    // Complete handover -> return -> confirm return using role-scoped OTPs
+    const rahulTxnRes = await request(app)
+      .get(`/api/v1/transactions/${txnId}`)
+      .set('Authorization', `Bearer ${rahul.token}`);
+    const handoverOtp = rahulTxnRes.body.data.transaction.myHandoverOtp;
+
+    const handoverRes = await request(app)
       .patch(`/api/v1/transactions/${txnId}/handover`)
       .set('Authorization', `Bearer ${priya.token}`)
-      .send();
+      .send({ otp: handoverOtp });
+    const returnOtp = handoverRes.body.data.transaction.myReturnOtp;
+
     await request(app)
       .patch(`/api/v1/transactions/${txnId}/initiate-return`)
       .set('Authorization', `Bearer ${rahul.token}`)
-      .send();
+      .send({ otp: returnOtp });
     const doneRes = await request(app)
       .patch(`/api/v1/transactions/${txnId}/confirm-return`)
       .set('Authorization', `Bearer ${priya.token}`)
@@ -517,10 +561,13 @@ describe('Concurrency & Lifecycle: Borrowing & Exchange Engine', () => {
       .set('Authorization', `Bearer ${priya.token}`)
       .send();
     const txnId = accRes.body.data.transaction._id;
+    const rahulTxn = await request(app)
+      .get(`/api/v1/transactions/${txnId}`)
+      .set('Authorization', `Bearer ${rahul.token}`);
     await request(app)
       .patch(`/api/v1/transactions/${txnId}/handover`)
       .set('Authorization', `Bearer ${priya.token}`)
-      .send();
+      .send({ otp: rahulTxn.body.data.transaction.myHandoverOtp });
 
     const disputeRes = await request(app)
       .post('/api/v1/disputes')

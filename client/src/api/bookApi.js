@@ -26,9 +26,12 @@ export const requestApi = {
 export const transactionApi = {
   list: (params) => apiClient.get('/transactions', { params }).then((r) => r.data),
   getById: (id) => apiClient.get(`/transactions/${id}`).then((r) => r.data),
-  handover: (id) => apiClient.patch(`/transactions/${id}/handover`).then((r) => r.data),
-  initiateReturn: (id, returnNotes) =>
-    apiClient.patch(`/transactions/${id}/initiate-return`, { returnNotes }).then((r) => r.data),
+  handover: (id, otp) =>
+    apiClient.patch(`/transactions/${id}/handover`, { otp }).then((r) => r.data),
+  initiateReturn: (id, returnNotes, otp) =>
+    apiClient
+      .patch(`/transactions/${id}/initiate-return`, { returnNotes, otp })
+      .then((r) => r.data),
   confirmReturn: (id, returnNotes) =>
     apiClient.patch(`/transactions/${id}/confirm-return`, { returnNotes }).then((r) => r.data),
   cancelReservation: (id, reason) =>
