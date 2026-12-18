@@ -1,8 +1,9 @@
 # BookMate — Local Book Sharing, Borrowing and Exchange Platform
+Live Demo - https://bookmate-app.pages.dev/
 
 > *"Discover, borrow and exchange books with people near you."*
 
-BookMate is a full-stack MERN application built for hyperlocal peer-to-peer book sharing, borrowing, and 1-for-1 exchanges within a configurable radius (default 10 km), featuring concurrency-safe atomic reservations, privacy-preserving approximate distances, complete transaction lifecycle tracking, and ₹0 free-tier deployment readiness.
+BookMate is a full-stack MERN application built for hyperlocal peer-to-peer book sharing, borrowing, and 1-for-1 exchanges within a configurable radius, featuring concurrency-safe atomic reservations, privacy-preserving approximate distances, complete transaction lifecycle tracking, and ₹0 free-tier deployment readiness.
 
 ## Tech Stack
 - **Frontend:** React 18, Vite, Material UI v6, React Router v6, Axios, Context API
