@@ -29,6 +29,7 @@ import RegisterPage from '../pages/RegisterPage.jsx';
 import TransactionsPage from '../pages/TransactionsPage.jsx';
 import VerifyEmailPage from '../pages/VerifyEmailPage.jsx';
 import { createAppTheme, theme } from '../theme/theme.js';
+import { buildSuggestedRequestNotes } from '../utils/requestNoteTemplates.js';
 import { buildWhatsAppUrl } from '../utils/whatsapp.js';
 
 function renderWithProviders(ui) {
@@ -730,5 +731,105 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
     listSpy.mockRestore();
     handoverSpy.mockRestore();
     shelfSpy.mockRestore();
+  }, 15000);
+
+  it('provides suggested request notes for borrow, exchange, and both modes with Use Note & Copy in BookDetailsPage modal', async () => {
+    const user = userEvent.setup();
+
+    const borrowOnlyNotes = buildSuggestedRequestNotes({
+      modalType: 'borrow',
+      listingMode: 'borrow',
+      ownerName: 'Priya Sharma',
+      bookTitle: 'Clean Code',
+      borrowDurationDays: 14,
+    });
+    expect(borrowOnlyNotes).toHaveLength(2);
+    expect(borrowOnlyNotes[0].text).toContain('Hi Priya');
+    expect(borrowOnlyNotes[0].text).toContain('Clean Code');
+
+    const bothExchangeNotes = buildSuggestedRequestNotes({
+      modalType: 'exchange',
+      listingMode: 'both',
+      ownerName: 'Priya Sharma',
+      bookTitle: 'Clean Code',
+      offeredBook: { title: 'Atomic Habits', condition: 'Like New' },
+      borrowDurationDays: 14,
+    });
+    expect(bothExchangeNotes).toHaveLength(3);
+    expect(bothExchangeNotes.some((n) => n.label === 'Exchange or Borrow')).toBe(true);
+    expect(bothExchangeNotes[0].text).toContain('"Atomic Habits" (Like New)');
+
+    localStorage.setItem('bm_has_session', '1');
+    const refreshSpy = vi.spyOn(authApi, 'refresh').mockResolvedValueOnce({
+      success: true,
+      data: {
+        accessToken: 'tok_note_1',
+        user: { _id: 'seeker_1', fullName: 'Rahul', role: 'user' },
+      },
+    });
+    const unreadSpy = vi.spyOn(notificationApi, 'unreadCount').mockResolvedValue({
+      success: true,
+      data: { unreadCount: 0 },
+    });
+    const bookSpy = vi.spyOn(bookApi, 'getById').mockResolvedValueOnce({
+      success: true,
+      data: {
+        book: {
+          _id: 'book_note_1',
+          title: 'Clean Code',
+          author: 'Robert Martin',
+          category: 'Technology',
+          condition: 'Good',
+          status: 'Available',
+          listingMode: 'both',
+          borrowDurationDays: 14,
+          approximateArea: 'Pune (411038)',
+          ownerId: 'owner_note_1',
+          owner: { _id: 'owner_note_1', fullName: 'Priya Sharma', trustStats: {} },
+        },
+      },
+    });
+
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextSpy },
+    });
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/books/book_note_1']}>
+          <AuthProvider>
+            <LocationProvider>
+              <NotificationProvider>
+                <Routes>
+                  <Route path="/books/:id" element={<BookDetailsPage />} />
+                </Routes>
+              </NotificationProvider>
+            </LocationProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    const borrowBtn = await screen.findByRole('button', { name: /Request to Borrow/i });
+    await user.click(borrowBtn);
+
+    expect(await screen.findByText('Borrow or Exchange')).toBeInTheDocument();
+
+    const copyButtons = screen.getAllByRole('button', { name: /^Copy$/i });
+    await user.click(copyButtons[0]);
+    expect(writeTextSpy).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: /^Copied$/i })).toBeInTheDocument();
+
+    const useButtons = screen.getAllByRole('button', { name: /Use Note/i });
+    await user.click(useButtons[1]);
+    const msgField = screen.getByLabelText(/Message to Owner \(Optional\)/i);
+    expect(msgField.value).toContain('open to exchanging a book from my shelf');
+
+    localStorage.removeItem('bm_has_session');
+    refreshSpy.mockRestore();
+    unreadSpy.mockRestore();
+    bookSpy.mockRestore();
   }, 15000);
 });

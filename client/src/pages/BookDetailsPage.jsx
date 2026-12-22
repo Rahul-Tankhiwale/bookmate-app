@@ -1,3 +1,5 @@
+import CheckIcon from '@mui/icons-material/Check';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import LocationOnOutlinedIcon from '@mui/icons-material/LocationOnOutlined';
 import MenuBookIcon from '@mui/icons-material/MenuBook';
 import {
@@ -25,7 +27,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { extractErrorMessage } from '../api/apiClient.js';
 import { bookApi, requestApi } from '../api/bookApi.js';
@@ -34,6 +36,7 @@ import { TrustBadge } from '../components/common/TrustBadge.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useLocationContext } from '../context/LocationContext.jsx';
 import { useNotifications } from '../context/NotificationContext.jsx';
+import { buildSuggestedRequestNotes } from '../utils/requestNoteTemplates.js';
 
 export default function BookDetailsPage() {
   const { id } = useParams();
@@ -54,6 +57,7 @@ export default function BookDetailsPage() {
   const [offeredBookId, setOfferedBookId] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [copiedNoteId, setCopiedNoteId] = useState('');
 
   const loadBook = useCallback(async () => {
     setLoading(true);
@@ -81,6 +85,7 @@ export default function BookDetailsPage() {
       return;
     }
     setActionErr('');
+    setCopiedNoteId('');
     setIdempotencyKey(crypto.randomUUID());
     setModalType(type);
     if (type === 'exchange') {
@@ -90,6 +95,33 @@ export default function BookDetailsPage() {
       } catch {
         setMyAvailableBooks([]);
       }
+    }
+  };
+
+  const selectedOfferedBook = useMemo(
+    () => myAvailableBooks.find((b) => b._id === offeredBookId) || null,
+    [myAvailableBooks, offeredBookId]
+  );
+
+  const suggestedNotes = useMemo(() => {
+    if (!book || !modalType) return [];
+    return buildSuggestedRequestNotes({
+      modalType,
+      listingMode: book.listingMode,
+      ownerName: book.owner?.fullName,
+      bookTitle: book.title,
+      offeredBook: selectedOfferedBook,
+      borrowDurationDays: book.borrowDurationDays,
+    });
+  }, [book, modalType, selectedOfferedBook]);
+
+  const handleCopySuggestedNote = async (note) => {
+    try {
+      await navigator.clipboard?.writeText(note.text);
+      setCopiedNoteId(note.id);
+      setTimeout(() => setCopiedNoteId((curr) => (curr === note.id ? '' : curr)), 2000);
+    } catch {
+      setCopiedNoteId('');
     }
   };
 
@@ -365,6 +397,60 @@ export default function BookDetailsPage() {
                     ))}
                   </Select>
                 </FormControl>
+              )}
+
+              {suggestedNotes.length > 0 && (
+                <Box>
+                  <Typography variant="caption" color="text.secondary" fontWeight={600} display="block" sx={{ mb: 1 }}>
+                    Suggested Polite Notes (click Use Note to customize or Copy):
+                  </Typography>
+                  <Stack spacing={1}>
+                    {suggestedNotes.map((note) => (
+                      <Box
+                        key={note.id}
+                        sx={{
+                          p: 1.25,
+                          borderRadius: 1.5,
+                          bgcolor: 'background.default',
+                          border: '1px solid',
+                          borderColor: 'divider',
+                        }}
+                      >
+                        <Stack
+                          direction="row"
+                          justifyContent="space-between"
+                          alignItems="center"
+                          spacing={1}
+                          sx={{ mb: 0.5 }}
+                        >
+                          <Chip label={note.label} size="small" color="primary" variant="outlined" />
+                          <Stack direction="row" spacing={0.5}>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="text"
+                              startIcon={copiedNoteId === note.id ? <CheckIcon /> : <ContentCopyIcon />}
+                              onClick={() => handleCopySuggestedNote(note)}
+                            >
+                              {copiedNoteId === note.id ? 'Copied' : 'Copy'}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="outlined"
+                              onClick={() => setMessage(note.text)}
+                            >
+                              Use Note
+                            </Button>
+                          </Stack>
+                        </Stack>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.45 }}>
+                          {note.text}
+                        </Typography>
+                      </Box>
+                    ))}
+                  </Stack>
+                </Box>
               )}
 
               <TextField
