@@ -9,7 +9,7 @@ import { NotificationProvider } from '../context/NotificationContext.jsx';
 import { ThemeModeProvider, useThemeMode } from '../context/ThemeContext.jsx';
 import { apiClient, extractErrorMessage } from '../api/apiClient.js';
 import { authApi } from '../api/authApi.js';
-import { bookApi, notificationApi, reviewApi, transactionApi } from '../api/bookApi.js';
+import { bookApi, notificationApi, requestApi, reviewApi, transactionApi } from '../api/bookApi.js';
 import { BookCard } from '../components/books/BookCard.jsx';
 import { BookForm } from '../components/books/BookForm.jsx';
 import { NeighborhoodMap } from '../components/books/NeighborhoodMap.jsx';
@@ -904,5 +904,107 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
 
     bookSpy.mockRestore();
     aiSpy.mockRestore();
+  }, 15000);
+
+  it('displays Due & Handover Alerts card on DashboardPage for Reserved, Borrowed, Overdue, and ReturnPending items', async () => {
+    const myLibSpy = vi.spyOn(bookApi, 'getMyLibrary').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const discoverSpy = vi.spyOn(bookApi, 'discover').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const incomingSpy = vi.spyOn(requestApi, 'getIncoming').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const sentSpy = vi.spyOn(requestApi, 'getSent').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const notifSpy = vi.spyOn(notificationApi, 'list').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const impactSpy = vi.spyOn(authApi, 'getMyImpact').mockResolvedValueOnce({
+      success: true,
+      data: { impact: { activeTransactions: 4 } },
+    });
+    const txnSpy = vi.spyOn(transactionApi, 'list').mockResolvedValueOnce({
+      success: true,
+      data: {
+        items: [
+          {
+            _id: 'dash_txn_1',
+            transactionType: 'borrow',
+            status: 'Reserved',
+            viewerRole: 'borrower',
+            reservationExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            bookId: { title: 'Reserved Book Title' },
+            ownerId: { fullName: 'Priya' },
+            myHandoverOtp: '4821',
+          },
+          {
+            _id: 'dash_txn_2',
+            transactionType: 'borrow',
+            status: 'Borrowed',
+            viewerRole: 'borrower',
+            dueDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+            isOverdue: false,
+            bookId: { title: 'Active Due Book' },
+            ownerId: { fullName: 'Amit' },
+          },
+          {
+            _id: 'dash_txn_3',
+            transactionType: 'borrow',
+            status: 'Borrowed',
+            viewerRole: 'owner',
+            dueDate: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+            isOverdue: true,
+            bookId: { title: 'Overdue Book Title' },
+            borrowerId: { fullName: 'Sneha' },
+          },
+          {
+            _id: 'dash_txn_4',
+            transactionType: 'exchange',
+            status: 'ReturnPending',
+            viewerRole: 'owner',
+            returnOtpVerified: true,
+            bookId: { title: 'Return Pending Book' },
+            borrowerId: { fullName: 'Karan' },
+          },
+        ],
+      },
+    });
+
+    renderWithProviders(
+      <AuthProvider>
+        <DashboardPage />
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText(/Due & Handover Alerts/i)).toBeInTheDocument();
+    expect(await screen.findByText('Reserved Book Title')).toBeInTheDocument();
+    expect(screen.getByText(/Handover due in 24 hrs/i)).toBeInTheDocument();
+    expect(screen.getByText(/Handover Code: 4821/i)).toBeInTheDocument();
+
+    expect(screen.getByText('Active Due Book')).toBeInTheDocument();
+    expect(screen.getByText(/Due in 3 days/i)).toBeInTheDocument();
+
+    expect(screen.getByText('Overdue Book Title')).toBeInTheDocument();
+    expect(screen.getByText(/OVERDUE \(2d\)/i)).toBeInTheDocument();
+
+    expect(screen.getByText('Return Pending Book')).toBeInTheDocument();
+    expect(screen.getByText(/Return Code Verified/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Verify Return & Complete/i })).toBeInTheDocument();
+
+    myLibSpy.mockRestore();
+    discoverSpy.mockRestore();
+    incomingSpy.mockRestore();
+    sentSpy.mockRestore();
+    notifSpy.mockRestore();
+    impactSpy.mockRestore();
+    txnSpy.mockRestore();
   }, 15000);
 });
