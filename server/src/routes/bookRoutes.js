@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as bookController from '../controllers/bookController.js';
 import { optionalAuth, requireAuth } from '../middleware/authMiddleware.js';
+import { aiLimiter } from '../middleware/rateLimitMiddleware.js';
 import { uploadSingleImage } from '../middleware/uploadMiddleware.js';
 import { validateObjectId, validateRequest } from '../middleware/validateMiddleware.js';
 import {
@@ -28,6 +29,13 @@ router.post(
   bookController.createBook
 );
 router.get('/:id', optionalAuth, validateObjectId('id'), bookController.getBookById);
+router.post(
+  '/:id/ai-overview',
+  optionalAuth,
+  aiLimiter,
+  validateObjectId('id'),
+  bookController.getAiOverview
+);
 router.patch(
   '/:id',
   requireAuth,

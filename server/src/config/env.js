@@ -31,6 +31,8 @@ const envSchema = z.object({
   EMAIL_FROM_ADDRESS: z.string().default('noreply@bookmate.local'),
   EMAIL_FROM_NAME: z.string().default('BookMate'),
   ADMIN_EMAILS: z.string().optional().default(''),
+  GEMINI_API_KEY: z.string().optional().default(''),
+  GEMINI_MODEL: z.string().optional().default('gemini-2.5-flash'),
 });
 
 const parsed = envSchema.safeParse(process.env);

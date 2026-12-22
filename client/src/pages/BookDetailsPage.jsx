@@ -1,3 +1,4 @@
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import CheckIcon from '@mui/icons-material/Check';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import LocationOnOutlinedIcon from '@mui/icons-material/LocationOnOutlined';
@@ -59,6 +60,11 @@ export default function BookDetailsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [copiedNoteId, setCopiedNoteId] = useState('');
 
+  const [aiOverview, setAiOverview] = useState(null);
+  const [aiCached, setAiCached] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
+
   const loadBook = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -76,8 +82,26 @@ export default function BookDetailsPage() {
   }, [id, searchLocation]);
 
   useEffect(() => {
+    setAiOverview(null);
+    setAiCached(false);
+    setAiError('');
     loadBook();
   }, [loadBook]);
+
+  const handleFetchAiOverview = async () => {
+    if (!book?._id) return;
+    setAiLoading(true);
+    setAiError('');
+    try {
+      const res = await bookApi.getAiOverview(book._id);
+      setAiOverview(res.data?.overview || null);
+      setAiCached(Boolean(res.data?.cached));
+    } catch (err) {
+      setAiError(extractErrorMessage(err));
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const openRequestModal = async (type) => {
     if (!isAuthenticated) {
@@ -316,6 +340,96 @@ export default function BookDetailsPage() {
                   {book.description}
                 </Typography>
               )}
+
+              <Box
+                sx={{
+                  p: 2,
+                  borderRadius: 2,
+                  bgcolor: 'surface.accent',
+                  border: '1px solid',
+                  borderColor: 'surface.accentBorder',
+                }}
+              >
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  justifyContent="space-between"
+                  alignItems={{ xs: 'flex-start', sm: 'center' }}
+                  spacing={1.5}
+                >
+                  <Box>
+                    <Typography variant="subtitle2" fontWeight={700}>
+                      Quick AI Overview &amp; Reading Fit
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Get a 3-bullet spoiler-free summary, reading vibe &amp; pace, and similar book picks.
+                    </Typography>
+                  </Box>
+                  {!aiOverview && (
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      startIcon={aiLoading ? <CircularProgress size={16} /> : <AutoAwesomeIcon />}
+                      onClick={handleFetchAiOverview}
+                      disabled={aiLoading}
+                      sx={{ whiteSpace: 'nowrap' }}
+                    >
+                      {aiLoading ? 'Generating...' : 'Quick AI Overview'}
+                    </Button>
+                  )}
+                </Stack>
+
+                {aiError && (
+                  <Alert severity="info" sx={{ mt: 1.5 }}>
+                    {aiError}
+                  </Alert>
+                )}
+
+                {aiOverview && (
+                  <Stack spacing={1.25} sx={{ mt: 1.75 }}>
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+                      <Chip
+                        label={`Reading Vibe & Pace: ${aiOverview.readingVibeAndPace}`}
+                        size="small"
+                        color="primary"
+                        variant="outlined"
+                      />
+                      {aiCached && (
+                        <Chip label="Cached" size="small" color="success" variant="outlined" />
+                      )}
+                    </Stack>
+
+                    <Box component="ul" sx={{ m: 0, pl: 2.25 }}>
+                      {aiOverview.summaryBullets?.map((bullet, idx) => (
+                        <Typography
+                          key={idx}
+                          component="li"
+                          variant="body2"
+                          sx={{ mb: 0.5, lineHeight: 1.5 }}
+                        >
+                          {bullet}
+                        </Typography>
+                      ))}
+                    </Box>
+
+                    {aiOverview.idealFor && (
+                      <Typography variant="body2" color="text.secondary">
+                        <strong>Ideal for:</strong> {aiOverview.idealFor}
+                      </Typography>
+                    )}
+
+                    {aiOverview.similarBooks?.length > 0 && (
+                      <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+                        <Typography variant="caption" fontWeight={700} color="text.secondary">
+                          Great if you liked:
+                        </Typography>
+                        {aiOverview.similarBooks.map((title) => (
+                          <Chip key={title} label={title} size="small" />
+                        ))}
+                      </Stack>
+                    )}
+                  </Stack>
+                )}
+              </Box>
 
               {actionMsg && <Alert severity="success">{actionMsg}</Alert>}
               {actionErr && <Alert severity="error">{actionErr}</Alert>}

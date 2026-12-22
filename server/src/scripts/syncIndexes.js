@@ -1,6 +1,7 @@
 import { connectDB, disconnectDB } from '../config/db.js';
 import { env } from '../config/env.js';
 import { Book } from '../models/Book.js';
+import { BookInsightCache } from '../models/BookInsightCache.js';
 import { BorrowTransaction } from '../models/BorrowTransaction.js';
 import { Dispute } from '../models/Dispute.js';
 import { GeoCache } from '../models/GeoCache.js';
@@ -13,6 +14,7 @@ async function syncAllIndexes() {
   await Promise.all([
     User.syncIndexes(),
     Book.syncIndexes(),
+    BookInsightCache.syncIndexes(),
     Request.syncIndexes(),
     BorrowTransaction.syncIndexes(),
     Notification.syncIndexes(),

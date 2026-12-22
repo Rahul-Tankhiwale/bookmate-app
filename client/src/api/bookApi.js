@@ -7,6 +7,7 @@ export const bookApi = {
     apiClient.get(`/books/isbn/${encodeURIComponent(isbn)}`).then((r) => r.data),
   getMyLibrary: (params) => apiClient.get('/books/my-library', { params }).then((r) => r.data),
   getById: (id, params) => apiClient.get(`/books/${id}`, { params }).then((r) => r.data),
+  getAiOverview: (id) => apiClient.post(`/books/${id}/ai-overview`).then((r) => r.data),
   create: (formData) => apiClient.post('/books', formData).then((r) => r.data),
   update: (id, formData) => apiClient.patch(`/books/${id}`, formData).then((r) => r.data),
   updateStatus: (id, status) =>

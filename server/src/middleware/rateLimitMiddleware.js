@@ -59,3 +59,17 @@ export const contactLimiter = rateLimit({
     errors: [],
   },
 });
+
+export const aiLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: isProd ? 20 : 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: shouldSkip,
+  message: {
+    success: false,
+    code: 'AI_RATE_LIMITED',
+    message: 'Too many AI overview requests right now. Please try again in an hour.',
+    errors: [],
+  },
+});

@@ -1,6 +1,8 @@
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
+import { env } from '../../src/config/env.js';
+import { BookInsightCache } from '../../src/models/BookInsightCache.js';
 import { GeoCache } from '../../src/models/GeoCache.js';
 import { User } from '../../src/models/User.js';
 import { clearTestDB, setupTestDB, teardownTestDB } from '../setup.js';
@@ -357,5 +359,83 @@ describe('Integration: Books, Geospatial Discovery & Privacy', () => {
     expect(shelfRes.body.data.availableBooks[0].location).toBeUndefined();
     expect(typeof shelfRes.body.data.availableBooks[0].distanceKm).toBe('number');
     expect(Array.isArray(shelfRes.body.data.reviews)).toBe(true);
+  });
+
+  it('generates Quick AI Overview via Gemini once per ISBN/title and serves subsequent copies from BookInsightCache', async () => {
+    const priya = await registerWithLocation('Priya AI', 'priya-ai@example.com', 18.51, 73.81);
+    const rahul = await registerWithLocation('Rahul AI', 'rahul-ai@example.com', 18.52, 73.82);
+
+    const b1 = await request(app)
+      .post('/api/v1/books')
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send({
+        title: 'Clean Code',
+        author: 'Robert C. Martin',
+        category: 'Technology',
+        condition: 'Good',
+        isbn: '9780132350884',
+      });
+    const b2 = await request(app)
+      .post('/api/v1/books')
+      .set('Authorization', `Bearer ${rahul.token}`)
+      .send({
+        title: 'Clean Code',
+        author: 'Robert C. Martin',
+        category: 'Technology',
+        condition: 'Like New',
+        isbn: '978-0132350884',
+      });
+
+    const originalKey = env.GEMINI_API_KEY;
+    env.GEMINI_API_KEY = '';
+
+    const notConfiguredRes = await request(app).post(
+      `/api/v1/books/${b1.body.data.book._id}/ai-overview`
+    );
+    expect(notConfiguredRes.status).toBe(503);
+    expect(notConfiguredRes.body.code).toBe('AI_NOT_CONFIGURED');
+
+    env.GEMINI_API_KEY = 'test_gemini_key';
+    const geminiPayload = {
+      readingVibeAndPace: 'Practical Step-by-Step Guide (~8 hrs)',
+      summaryBullets: [
+        'Explains how meaningful names and small functions make code effortless to read.',
+        'Shows practical refactoring techniques to keep codebases maintainable over time.',
+        'Teaches clean error handling, unit testing discipline, and clear class boundaries.',
+      ],
+      idealFor: 'Developers and CS students who want to write cleaner, maintainable code.',
+      similarBooks: ['The Pragmatic Programmer', 'Refactoring', 'Clean Architecture'],
+    };
+
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: JSON.stringify(geminiPayload) }] } }],
+      }),
+    }));
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const firstRes = await request(app).post(
+        `/api/v1/books/${b1.body.data.book._id}/ai-overview`
+      );
+      expect(firstRes.status).toBe(200);
+      expect(firstRes.body.data.cached).toBe(false);
+      expect(firstRes.body.data.overview).toEqual(geminiPayload);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Second owner's copy with same ISBN must hit MongoDB BookInsightCache with ZERO new AI calls
+      const secondRes = await request(app).post(
+        `/api/v1/books/${b2.body.data.book._id}/ai-overview`
+      );
+      expect(secondRes.status).toBe(200);
+      expect(secondRes.body.data.cached).toBe(true);
+      expect(secondRes.body.data.overview).toEqual(geminiPayload);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(await BookInsightCache.countDocuments()).toBe(1);
+    } finally {
+      env.GEMINI_API_KEY = originalKey;
+      vi.unstubAllGlobals();
+    }
   });
 });

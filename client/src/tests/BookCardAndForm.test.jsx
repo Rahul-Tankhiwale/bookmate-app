@@ -832,4 +832,77 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
     unreadSpy.mockRestore();
     bookSpy.mockRestore();
   }, 15000);
+
+  it('loads and displays Quick AI Overview card with Reading Vibe & Pace on BookDetailsPage', async () => {
+    const user = userEvent.setup();
+    const bookSpy = vi.spyOn(bookApi, 'getById').mockResolvedValueOnce({
+      success: true,
+      data: {
+        book: {
+          _id: 'book_ai_ui_1',
+          title: 'Atomic Habits',
+          author: 'James Clear',
+          category: 'Self-Help',
+          condition: 'Like New',
+          status: 'Available',
+          listingMode: 'both',
+          borrowDurationDays: 14,
+          approximateArea: 'Pune (411038)',
+          ownerId: 'owner_ai_1',
+          owner: { _id: 'owner_ai_1', fullName: 'Priya', trustStats: {} },
+        },
+      },
+    });
+    const aiSpy = vi.spyOn(bookApi, 'getAiOverview').mockResolvedValueOnce({
+      success: true,
+      data: {
+        cached: true,
+        overview: {
+          readingVibeAndPace: 'Quick Weekend Read (~5 hrs)',
+          summaryBullets: [
+            'Shows how tiny 1% daily improvements compound over time.',
+            'Breaks habits into cue, craving, response, and reward.',
+            'Offers practical strategies to build good routines and drop bad ones.',
+          ],
+          idealFor: 'Readers looking for practical daily habit systems without heavy jargon.',
+          similarBooks: ['Deep Work', 'The Power of Habit'],
+        },
+      },
+    });
+
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/books/book_ai_ui_1']}>
+          <AuthProvider>
+            <LocationProvider>
+              <NotificationProvider>
+                <Routes>
+                  <Route path="/books/:id" element={<BookDetailsPage />} />
+                </Routes>
+              </NotificationProvider>
+            </LocationProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    const overviewBtn = await screen.findByRole('button', { name: /Quick AI Overview/i });
+    await user.click(overviewBtn);
+
+    expect(aiSpy).toHaveBeenCalledWith('book_ai_ui_1');
+    expect(
+      await screen.findByText(/Reading Vibe & Pace: Quick Weekend Read \(~5 hrs\)/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Shows how tiny 1% daily improvements compound over time\./i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Readers looking for practical daily habit systems without heavy jargon\./i)
+    ).toBeInTheDocument();
+    expect(screen.getByText('Deep Work')).toBeInTheDocument();
+    expect(screen.getByText('Cached')).toBeInTheDocument();
+
+    bookSpy.mockRestore();
+    aiSpy.mockRestore();
+  }, 15000);
 });

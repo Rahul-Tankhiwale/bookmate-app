@@ -1,3 +1,4 @@
+import * as aiBookService from '../services/aiBookService.js';
 import * as bookService from '../services/bookService.js';
 import * as isbnLookupService from '../services/isbnLookupService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -88,5 +89,14 @@ export const lookupIsbn = asyncHandler(async (req, res) => {
     success: true,
     message: 'Book details loaded from Open Library',
     data: { book: metadata },
+  });
+});
+
+export const getAiOverview = asyncHandler(async (req, res) => {
+  const result = await aiBookService.getOrGenerateBookOverview(req.params.id);
+  res.status(200).json({
+    success: true,
+    message: result.cached ? 'AI overview loaded from cache' : 'AI overview generated',
+    data: result,
   });
 });
