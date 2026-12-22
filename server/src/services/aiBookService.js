@@ -99,31 +99,76 @@ async function generateViaGemini(book) {
   }
 
   if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    const providerMsg = errBody?.error?.message || '';
+    if (env.NODE_ENV !== 'test') {
+      console.warn(`Gemini API error (${res.status}):`, providerMsg);
+    }
+
+    if (res.status === 429) {
+      throw new AppError(
+        429,
+        'AI overview quota reached right now. Please try again in a little while.',
+        'AI_RATE_LIMITED'
+      );
+    }
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      throw new AppError(
+        502,
+        'AI service rejected the API key or request. Verify GEMINI_API_KEY on the server.',
+        'AI_PROVIDER_AUTH_ERROR'
+      );
+    }
+    if (res.status === 404) {
+      throw new AppError(
+        502,
+        `Configured Gemini model (${model}) was not found. Update GEMINI_MODEL on the server.`,
+        'AI_MODEL_NOT_FOUND'
+      );
+    }
     throw new AppError(
-      res.status === 429 ? 429 : 502,
-      res.status === 429
-        ? 'AI overview quota reached right now. Please try again in a little while.'
-        : 'AI overview provider returned an error. Please try again later.',
-      res.status === 429 ? 'AI_RATE_LIMITED' : 'AI_PROVIDER_ERROR'
+      502,
+      'AI overview provider returned a temporary error. Please try again shortly.',
+      'AI_PROVIDER_ERROR'
     );
   }
 
   const payload = await res.json();
-  const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  const cleanedJson = rawText
+  const parts = payload?.candidates?.[0]?.content?.parts || [];
+  const rawText = parts
+    .filter((p) => !p.thought && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n');
+
+  const strippedFences = rawText
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/```\s*$/i, '')
     .trim();
+  const jsonText = strippedFences.match(/\{[\s\S]*\}/)?.[0] || strippedFences;
 
   let parsedJson;
   try {
-    parsedJson = JSON.parse(cleanedJson);
+    parsedJson = JSON.parse(jsonText);
   } catch {
     throw new AppError(502, 'Could not parse AI overview response.', 'AI_INVALID_RESPONSE');
   }
 
-  const validated = aiOverviewResponseSchema.safeParse(parsedJson);
+  const normalized = {
+    readingVibeAndPace: String(parsedJson?.readingVibeAndPace || '').trim().slice(0, 120),
+    summaryBullets: Array.isArray(parsedJson?.summaryBullets)
+      ? parsedJson.summaryBullets.slice(0, 3).map((b) => String(b || '').trim().slice(0, 240))
+      : [],
+    idealFor: String(parsedJson?.idealFor || '').trim().slice(0, 220),
+    similarBooks: Array.isArray(parsedJson?.similarBooks)
+      ? parsedJson.similarBooks
+          .slice(0, 3)
+          .map((s) => String(s || '').trim().slice(0, 120))
+          .filter(Boolean)
+      : [],
+  };
+
+  const validated = aiOverviewResponseSchema.safeParse(normalized);
   if (!validated.success) {
     throw new AppError(502, 'AI overview response had an unexpected format.', 'AI_INVALID_RESPONSE');
   }
@@ -155,23 +200,32 @@ export async function getOrGenerateBookOverview(bookId) {
 
   const generated = await generateViaGemini(book);
 
-  const saved = await BookInsightCache.findOneAndUpdate(
-    { cacheKey },
-    {
-      $setOnInsert: {
-        cacheKey,
-        title: book.title,
-        author: book.author,
-        readingVibeAndPace: generated.readingVibeAndPace,
-        summaryBullets: generated.summaryBullets,
-        idealFor: generated.idealFor,
-        similarBooks: generated.similarBooks,
-        provider: 'gemini',
-        createdAt: new Date(),
+  let saved;
+  try {
+    saved = await BookInsightCache.findOneAndUpdate(
+      { cacheKey },
+      {
+        $setOnInsert: {
+          cacheKey,
+          title: book.title,
+          author: book.author,
+          readingVibeAndPace: generated.readingVibeAndPace,
+          summaryBullets: generated.summaryBullets,
+          idealFor: generated.idealFor,
+          similarBooks: generated.similarBooks,
+          provider: 'gemini',
+          createdAt: new Date(),
+        },
       },
-    },
-    { upsert: true, new: true }
-  ).lean();
+      { upsert: true, new: true }
+    ).lean();
+  } catch (err) {
+    if (err.code === 11000) {
+      saved = await BookInsightCache.findOne({ cacheKey }).lean();
+    } else {
+      throw err;
+    }
+  }
 
   return {
     overview: formatOverviewDoc(saved),

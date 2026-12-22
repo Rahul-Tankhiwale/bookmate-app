@@ -42,7 +42,7 @@ export function errorHandler(err, _req, res, _next) {
     console.error('[BookMate Server Error]', err);
   }
 
-  if (statusCode >= 500 && env.NODE_ENV === 'production') {
+  if (statusCode >= 500 && env.NODE_ENV === 'production' && !err.isOperational) {
     message = 'Internal server error. Please try again later.';
     errors = [];
   }

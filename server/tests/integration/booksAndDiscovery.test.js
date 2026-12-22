@@ -387,13 +387,17 @@ describe('Integration: Books, Geospatial Discovery & Privacy', () => {
       });
 
     const originalKey = env.GEMINI_API_KEY;
+    const originalNodeEnv = env.NODE_ENV;
     env.GEMINI_API_KEY = '';
+    env.NODE_ENV = 'production';
 
     const notConfiguredRes = await request(app).post(
       `/api/v1/books/${b1.body.data.book._id}/ai-overview`
     );
     expect(notConfiguredRes.status).toBe(503);
     expect(notConfiguredRes.body.code).toBe('AI_NOT_CONFIGURED');
+    expect(notConfiguredRes.body.message).toContain('GEMINI_API_KEY');
+    env.NODE_ENV = originalNodeEnv;
 
     env.GEMINI_API_KEY = 'test_gemini_key';
     const geminiPayload = {
@@ -410,7 +414,16 @@ describe('Integration: Books, Geospatial Discovery & Privacy', () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,
       json: async () => ({
-        candidates: [{ content: { parts: [{ text: JSON.stringify(geminiPayload) }] } }],
+        candidates: [
+          {
+            content: {
+              parts: [
+                { thought: true, text: 'Internal reasoning ignored...' },
+                { text: JSON.stringify(geminiPayload) },
+              ],
+            },
+          },
+        ],
       }),
     }));
 
@@ -435,6 +448,7 @@ describe('Integration: Books, Geospatial Discovery & Privacy', () => {
       expect(await BookInsightCache.countDocuments()).toBe(1);
     } finally {
       env.GEMINI_API_KEY = originalKey;
+      env.NODE_ENV = originalNodeEnv;
       vi.unstubAllGlobals();
     }
   });
