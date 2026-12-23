@@ -164,6 +164,7 @@ describe('Integration: Books, Geospatial Discovery & Privacy', () => {
 
     expect(discoverRes.status).toBe(200);
     expect(discoverRes.body.data.items).toHaveLength(1);
+    expect(discoverRes.body.data.categoryCounts).toEqual([{ category: 'Technology', count: 1 }]);
     const item = discoverRes.body.data.items[0];
     expect(item.title).toBe('Java Concurrency in Practice');
     expect(item.distanceKm).toBeGreaterThan(0);
@@ -511,5 +512,103 @@ describe('Integration: Books, Geospatial Discovery & Privacy', () => {
       env.GEMINI_API_KEY = originalKey;
       vi.unstubAllGlobals();
     }
+  });
+
+  it('detects per-owner duplicates across ISBN-10/13, no-ISBN Title+Author, and Inactive copies via /books/check-duplicate and /books', async () => {
+    const priya = await registerWithLocation('Priya Dup', 'priya-dup@example.com', 18.51, 73.81);
+    const amit = await registerWithLocation('Amit Dup', 'amit-dup@example.com', 18.52, 73.85);
+
+    // 1. Priya adds Clean Code with ISBN-13 (9780132350884)
+    const cleanCodeRes = await request(app)
+      .post('/api/v1/books')
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send({
+        title: 'Clean Code: A Handbook of Agile Software Craftsmanship',
+        author: 'Robert Martin',
+        category: 'Technology',
+        condition: 'Good',
+        isbn: '9780132350884',
+      });
+    expect(cleanCodeRes.status).toBe(201);
+    const cleanCodeId = cleanCodeRes.body.data.book._id;
+
+    // Pre-check using ISBN-10 equivalent (0132350882) finds the stored ISBN-13 book
+    const eqIsbnCheck = await request(app)
+      .get('/api/v1/books/check-duplicate')
+      .set('Authorization', `Bearer ${priya.token}`)
+      .query({ isbn: '0132350882' });
+    expect(eqIsbnCheck.status).toBe(200);
+    expect(eqIsbnCheck.body.data.hasDuplicate).toBe(true);
+    expect(eqIsbnCheck.body.data.matchReason).toBe('isbn');
+    expect(eqIsbnCheck.body.data.existingBook._id).toBe(cleanCodeId);
+
+    // excludeBookId prevents self-match while editing
+    const selfEditCheck = await request(app)
+      .get('/api/v1/books/check-duplicate')
+      .set('Authorization', `Bearer ${priya.token}`)
+      .query({ isbn: '0132350882', excludeBookId: cleanCodeId });
+    expect(selfEditCheck.status).toBe(200);
+    expect(selfEditCheck.body.data.hasDuplicate).toBe(false);
+
+    // Different user has no duplicate for the same book
+    const otherUserCheck = await request(app)
+      .get('/api/v1/books/check-duplicate')
+      .set('Authorization', `Bearer ${amit.token}`)
+      .query({ isbn: '0132350882', title: 'Clean Code', author: 'Robert Martin' });
+    expect(otherUserCheck.status).toBe(200);
+    expect(otherUserCheck.body.data.hasDuplicate).toBe(false);
+
+    // 2. Priya adds a book WITHOUT ISBN and marks it Inactive
+    const atomicRes = await request(app)
+      .post('/api/v1/books')
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send({
+        title: 'Atomic Habits',
+        author: 'James Clear',
+        category: 'Self-Help',
+        condition: 'Like New',
+      });
+    expect(atomicRes.status).toBe(201);
+    const atomicId = atomicRes.body.data.book._id;
+
+    await request(app)
+      .patch(`/api/v1/books/${atomicId}/status`)
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send({ status: 'Inactive' });
+
+    // Pre-check with a small typo & no ISBN still detects the Inactive listing
+    const fuzzyCheck = await request(app)
+      .get('/api/v1/books/check-duplicate')
+      .set('Authorization', `Bearer ${priya.token}`)
+      .query({ title: 'Atomic Habbits', author: 'J. Clear' });
+    expect(fuzzyCheck.status).toBe(200);
+    expect(fuzzyCheck.body.data.hasDuplicate).toBe(true);
+    expect(fuzzyCheck.body.data.matchReason).toBe('title_author_fuzzy');
+    expect(fuzzyCheck.body.data.existingBook.status).toBe('Inactive');
+
+    // Submitting without ISBN still warns (409 DUPLICATE_OWN_BOOK) unless confirmDuplicate=true
+    const dupSubmitRes = await request(app)
+      .post('/api/v1/books')
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send({
+        title: 'Atomic Habits',
+        author: 'Clear, James',
+        category: 'Self-Help',
+        condition: 'Good',
+      });
+    expect(dupSubmitRes.status).toBe(409);
+    expect(dupSubmitRes.body.code).toBe('DUPLICATE_OWN_BOOK');
+
+    const confirmedRes = await request(app)
+      .post('/api/v1/books')
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send({
+        title: 'Atomic Habits',
+        author: 'Clear, James',
+        category: 'Self-Help',
+        condition: 'Good',
+        confirmDuplicate: true,
+      });
+    expect(confirmedRes.status).toBe(201);
   });
 });

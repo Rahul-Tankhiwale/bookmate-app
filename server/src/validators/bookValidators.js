@@ -35,6 +35,23 @@ export const createBookSchema = {
       .union([z.boolean(), z.enum(['true', 'false'])])
       .optional()
       .transform((v) => v === true || v === 'true'),
+    confirmDuplicate: z
+      .union([z.boolean(), z.enum(['true', 'false'])])
+      .optional()
+      .transform((v) => v === true || v === 'true'),
+  }),
+};
+
+export const checkDuplicateBookSchema = {
+  query: z.object({
+    isbn: z.string().trim().max(32).optional().default(''),
+    title: z.string().trim().max(150).optional().default(''),
+    author: z.string().trim().max(100).optional().default(''),
+    excludeBookId: z
+      .string()
+      .trim()
+      .regex(/^[a-f\d]{24}$/i, 'Invalid book ID')
+      .optional(),
   }),
 };
 

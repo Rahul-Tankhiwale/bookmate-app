@@ -33,6 +33,7 @@ export const discoverBooks = asyncHandler(async (req, res) => {
     message: 'Nearby books retrieved',
     data: {
       items: result.items,
+      categoryCounts: result.categoryCounts || [],
       searchCenterSet: result.searchCenterSet,
       searchZone: result.searchZone || null,
     },
@@ -107,5 +108,16 @@ export const scanCover = asyncHandler(async (req, res) => {
     success: true,
     message: 'Book details extracted from cover photo',
     data: { book },
+  });
+});
+
+export const checkDuplicate = asyncHandler(async (req, res) => {
+  const result = await bookService.findOwnDuplicate(req.user.id, req.validatedQuery);
+  res.status(200).json({
+    success: true,
+    message: result.hasDuplicate
+      ? 'Potential duplicate found in your library'
+      : 'No duplicate found',
+    data: result,
   });
 });

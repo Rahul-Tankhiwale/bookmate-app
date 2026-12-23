@@ -1,11 +1,14 @@
 import AccessTimeIcon from '@mui/icons-material/AccessTime';
 import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
+import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
+import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import StarOutlineIcon from '@mui/icons-material/StarOutline';
 import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
 import {
   Alert,
+  Avatar,
   Box,
   Button,
   Card,
@@ -80,6 +83,8 @@ export default function DashboardPage() {
   const [summary, setSummary] = useState({
     myBooks: [],
     nearbyBooks: [],
+    genreCounts: [],
+    localReaders: [],
     incoming: [],
     sent: [],
     activeTxns: [],
@@ -91,20 +96,44 @@ export default function DashboardPage() {
     let active = true;
     (async () => {
       try {
-        const [myLib, nearby, incoming, sent, txns, notifs, impactRes] = await Promise.all([
-          bookApi.getMyLibrary({ limit: 4 }),
-          bookApi.discover({ radiusKm: 10, limit: 4 }),
-          requestApi.getIncoming({ status: 'Pending', limit: 5 }),
-          requestApi.getSent({ limit: 5 }),
-          transactionApi.list({ status: 'active', limit: 5 }),
-          notificationApi.list({ limit: 5 }),
-          authApi.getMyImpact().catch(() => null),
-        ]);
+        const [myLib, nearby, incoming, sent, txns, notifs, impactRes, readersRes] =
+          await Promise.all([
+            bookApi.getMyLibrary({ limit: 4 }),
+            bookApi.discover({ radiusKm: 10, limit: 4 }),
+            requestApi.getIncoming({ status: 'Pending', limit: 5 }),
+            requestApi.getSent({ limit: 5 }),
+            transactionApi.list({ status: 'active', limit: 5 }),
+            notificationApi.list({ limit: 5 }),
+            authApi.getMyImpact().catch(() => null),
+            authApi.getLocalReaders({ scope: 'all', limit: 6 }).catch(() => null),
+          ]);
         if (active) {
+          const nearbyItems = nearby.data.items || [];
+          let resolvedGenres = Array.isArray(nearby.data.categoryCounts)
+            ? nearby.data.categoryCounts
+            : [];
+          if (resolvedGenres.length === 0 && nearbyItems.length > 0) {
+            const countMap = new Map();
+            for (const item of nearbyItems) {
+              if (item.category) countMap.set(item.category, (countMap.get(item.category) || 0) + 1);
+            }
+            resolvedGenres = Array.from(countMap.entries())
+              .map(([category, count]) => ({ category, count }))
+              .sort((a, b) => b.count - a.count);
+          }
+
+          const rawReaders = readersRes?.data?.items || [];
+          const samePinOrCity = rawReaders.filter(
+            (r) => r.matchType === 'SAME_PIN' || r.matchType === 'SAME_CITY'
+          );
+          const localReaders = (samePinOrCity.length > 0 ? samePinOrCity : rawReaders).slice(0, 4);
+
           setError('');
           setSummary({
             myBooks: myLib.data.items,
-            nearbyBooks: nearby.data.items,
+            nearbyBooks: nearbyItems,
+            genreCounts: resolvedGenres,
+            localReaders,
             incoming: incoming.data.items,
             sent: sent.data.items,
             activeTxns: txns.data.items,
@@ -453,10 +482,158 @@ export default function DashboardPage() {
       </Card>
 
       <Box>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          justifyContent="space-between"
+          alignItems={{ xs: 'flex-start', sm: 'center' }}
+          spacing={1}
+          sx={{ mb: 2 }}
+        >
+          <Stack direction="row" spacing={1} alignItems="center">
+            <PeopleOutlineIcon color="primary" />
+            <Typography variant="h5">Active Readers Near You</Typography>
+          </Stack>
+          <Button component={RouterLink} to="/explore">
+            Browse Neighbors
+          </Button>
+        </Stack>
+
+        {summary.localReaders.length === 0 ? (
+          <Card>
+            <CardContent>
+              <Typography variant="body2" color="text.secondary">
+                {user?.location?.hasLocation || user?.location?.hasCoordinates
+                  ? 'No other readers found in your PIN code or city yet. Invite a friend or explore nearby books.'
+                  : 'Set your PIN code or city in Profile Settings to discover neighbors sharing books near you.'}
+              </Typography>
+            </CardContent>
+          </Card>
+        ) : (
+          <Grid2 container spacing={2}>
+            {summary.localReaders.map((reader) => {
+              const areaLabel = [reader.location?.city, reader.location?.pinCode]
+                .filter(Boolean)
+                .join(' · ');
+              const matchLabel =
+                reader.matchType === 'SAME_PIN'
+                  ? 'Same PIN'
+                  : reader.matchType === 'SAME_CITY'
+                  ? 'Same City'
+                  : 'Same State';
+              const booksCount = reader.availableBooksCount ?? 0;
+
+              return (
+                <Grid2 key={reader._id} size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card
+                    component={RouterLink}
+                    to={`/readers/${reader._id}`}
+                    sx={{
+                      display: 'block',
+                      height: '100%',
+                      textDecoration: 'none',
+                      color: 'inherit',
+                      transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+                      '&:hover': { transform: 'translateY(-2px)', boxShadow: 3 },
+                    }}
+                  >
+                    <CardContent>
+                      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 1.25 }}>
+                        <Avatar
+                          src={reader.profileImage?.url || undefined}
+                          alt={reader.fullName}
+                          sx={{ width: 44, height: 44, bgcolor: 'primary.main' }}
+                        >
+                          {reader.fullName?.[0]?.toUpperCase()}
+                        </Avatar>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="subtitle2" fontWeight={700} noWrap>
+                            {reader.fullName}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" noWrap display="block">
+                            {areaLabel || 'Local Reader'}
+                          </Typography>
+                        </Box>
+                      </Stack>
+
+                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+                        <Chip
+                          size="small"
+                          label={matchLabel}
+                          color={reader.matchType === 'SAME_PIN' ? 'primary' : 'secondary'}
+                          variant={reader.matchType === 'SAME_PIN' ? 'filled' : 'outlined'}
+                        />
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={`${booksCount} ${booksCount === 1 ? 'book' : 'books'}`}
+                        />
+                        {reader.trustStats?.ratingsCount > 0 && (
+                          <Chip
+                            size="small"
+                            color="warning"
+                            variant="outlined"
+                            label={`${Number(reader.trustStats.averageRating).toFixed(1)} ★`}
+                          />
+                        )}
+                      </Stack>
+
+                      <Typography variant="caption" color="primary.main" fontWeight={600}>
+                        View Reader Shelf →
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid2>
+              );
+            })}
+          </Grid2>
+        )}
+      </Box>
+
+      <Box>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
           <Typography variant="h5">Nearby Books (10 km)</Typography>
           <Button component={RouterLink} to="/explore">View All</Button>
         </Stack>
+
+        {!loading && summary.genreCounts.length > 0 && (
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+            sx={{ mb: 2 }}
+            data-testid="dashboard-genre-filters"
+          >
+            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mr: 0.5 }}>
+              <LocalOfferOutlinedIcon fontSize="small" color="action" />
+              <Typography variant="caption" fontWeight={700} color="text.secondary">
+                Genres nearby:
+              </Typography>
+            </Stack>
+            {summary.genreCounts.map((g) => (
+              <Chip
+                key={g.category}
+                component={RouterLink}
+                to={`/explore?category=${encodeURIComponent(g.category)}`}
+                clickable
+                size="small"
+                color="primary"
+                variant="outlined"
+                label={`${g.category} (${g.count})`}
+              />
+            ))}
+            <Chip
+              component={RouterLink}
+              to="/explore"
+              clickable
+              size="small"
+              variant="outlined"
+              label="All Genres"
+            />
+          </Stack>
+        )}
+
         {loading ? (
           <BookGridSkeleton count={4} />
         ) : (

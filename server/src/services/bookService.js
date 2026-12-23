@@ -12,6 +12,7 @@ import { Review } from '../models/Review.js';
 import { User } from '../models/User.js';
 import { assertValidImageMagicBytes } from '../middleware/uploadMiddleware.js';
 import { AppError } from '../utils/AppError.js';
+import { findBestDuplicateMatch, getEquivalentIsbns } from '../utils/bookDuplicateUtils.js';
 import {
   computeLocationMatch,
   formatApproximateArea,
@@ -65,6 +66,61 @@ function haversineKm([lng1, lat1], [lng2, lat2]) {
   return Math.round(dist * 10) / 10;
 }
 
+export async function findOwnDuplicate(ownerId, { isbn = '', title = '', author = '', excludeBookId } = {}) {
+  const eqIsbns = getEquivalentIsbns(isbn);
+  const cleanTitle = String(title || '').trim();
+  const cleanAuthor = String(author || '').trim();
+
+  if (eqIsbns.length === 0 && (!cleanTitle || !cleanAuthor)) {
+    return {
+      hasDuplicate: false,
+      matchReason: null,
+      matchMessage: null,
+      existingBook: null,
+    };
+  }
+
+  const ownBooks = await Book.find({ ownerId })
+    .select('_id title author isbn condition status listingMode approximateArea coverImage createdAt')
+    .lean();
+
+  const matched = findBestDuplicateMatch(ownBooks, {
+    isbn,
+    title: cleanTitle,
+    author: cleanAuthor,
+    excludeBookId,
+  });
+
+  if (!matched) {
+    return {
+      hasDuplicate: false,
+      matchReason: null,
+      matchMessage: null,
+      existingBook: null,
+    };
+  }
+
+  const { book: existingBook, matchReason } = matched;
+  let matchMessage;
+
+  if (existingBook.status === 'Inactive') {
+    matchMessage = `You already have "${existingBook.title}" (${existingBook.condition}) marked as Inactive in your library. Reactivate it in 1 click instead of creating a duplicate listing.`;
+  } else if (matchReason === 'isbn') {
+    matchMessage = `You already have an active (${existingBook.status}) listing matching ISBN ${isbn || existingBook.isbn} ("${existingBook.title}").`;
+  } else if (matchReason === 'title_author_fuzzy') {
+    matchMessage = `Looks very similar to "${existingBook.title}" by ${existingBook.author} (currently ${existingBook.status} in your library).`;
+  } else {
+    matchMessage = `You already have "${existingBook.title}" by ${existingBook.author} (${existingBook.status}) in your library.`;
+  }
+
+  return {
+    hasDuplicate: true,
+    matchReason,
+    matchMessage,
+    existingBook,
+  };
+}
+
 export async function createBook(ownerId, payload, coverFile = null) {
   const owner = await User.findById(ownerId);
   if (!owner || owner.accountStatus !== 'active') {
@@ -81,20 +137,29 @@ export async function createBook(ownerId, payload, coverFile = null) {
     );
   }
 
-  // Per-owner duplicate ISBN warning (never globally unique)
-  if (payload.isbn && !payload.confirmDuplicateIsbn) {
-    const existingOwnIsbn = await Book.findOne({
-      ownerId,
-      isbn: payload.isbn,
-      status: { $in: ['Available', 'Reserved', 'Borrowed'] },
-    }).lean();
+  // Per-owner duplicate book warning (ISBN-10/13, normalized Title+Author, and Inactive copies)
+  if (!payload.confirmDuplicateIsbn && !payload.confirmDuplicate) {
+    const duplicate = await findOwnDuplicate(ownerId, {
+      isbn: payload.isbn || '',
+      title: payload.title,
+      author: payload.author,
+    });
 
-    if (existingOwnIsbn) {
+    if (duplicate.hasDuplicate) {
+      const { existingBook, matchReason, matchMessage } = duplicate;
+      const isActiveIsbnMatch = matchReason === 'isbn' && existingBook.status !== 'Inactive';
       throw new AppError(
         409,
-        `You already have an active listing for ISBN ${payload.isbn} ("${existingOwnIsbn.title}"). Confirm to list another copy.`,
-        'DUPLICATE_OWN_ISBN',
-        [{ field: 'isbn', existingBookId: existingOwnIsbn._id }]
+        `${matchMessage} Confirm to list another copy.`,
+        isActiveIsbnMatch ? 'DUPLICATE_OWN_ISBN' : 'DUPLICATE_OWN_BOOK',
+        [
+          {
+            field: matchReason === 'isbn' ? 'isbn' : 'title',
+            existingBookId: existingBook._id,
+            matchReason,
+            existingBook,
+          },
+        ]
       );
     }
   }
@@ -208,6 +273,7 @@ export async function discoverBooks(query, currentUser = null) {
     if (!viewerLoc) {
       return {
         items: [],
+        categoryCounts: [],
         searchCenterSet: Boolean(searchCoords),
         meta: { page: query.page, limit: query.limit, total: 0, totalPages: 1 },
       };
@@ -219,6 +285,7 @@ export async function discoverBooks(query, currentUser = null) {
       if (!viewerLoc.pinCode) {
         return {
           items: [],
+          categoryCounts: [],
           searchCenterSet: Boolean(searchCoords),
           meta: { page: query.page, limit: query.limit, total: 0, totalPages: 1 },
         };
@@ -229,6 +296,7 @@ export async function discoverBooks(query, currentUser = null) {
       if (!viewerLoc.cityLower || !viewerLoc.stateLower) {
         return {
           items: [],
+          categoryCounts: [],
           searchCenterSet: Boolean(searchCoords),
           meta: { page: query.page, limit: query.limit, total: 0, totalPages: 1 },
         };
@@ -239,6 +307,7 @@ export async function discoverBooks(query, currentUser = null) {
       if (!viewerLoc.stateLower) {
         return {
           items: [],
+          categoryCounts: [],
           searchCenterSet: Boolean(searchCoords),
           meta: { page: query.page, limit: query.limit, total: 0, totalPages: 1 },
         };
@@ -306,6 +375,10 @@ export async function discoverBooks(query, currentUser = null) {
             },
           ],
           totalCount: [{ $count: 'count' }],
+          categoryCounts: [
+            { $group: { _id: '$category', count: { $sum: 1 } } },
+            { $sort: { count: -1, _id: 1 } },
+          ],
         },
       },
     ];
@@ -313,6 +386,10 @@ export async function discoverBooks(query, currentUser = null) {
     const [result] = await Book.aggregate(pipeline);
     const rawItems = result?.items || [];
     const total = result?.totalCount?.[0]?.count || 0;
+    const categoryCounts = (result?.categoryCounts || []).map((c) => ({
+      category: c._id,
+      count: c.count,
+    }));
     const items = rawItems.map((b) => {
       const { location, ...safeBook } = b;
       return {
@@ -338,6 +415,7 @@ export async function discoverBooks(query, currentUser = null) {
 
     return {
       items,
+      categoryCounts,
       searchCenterSet: true,
       searchZone: buildApproximateZone(searchCoords, currentUser?.id || 'search'),
       meta: {
@@ -350,7 +428,7 @@ export async function discoverBooks(query, currentUser = null) {
   }
 
   // Catalog / administrative match query (no $geoNear distance restriction)
-  const [items, total] = await Promise.all([
+  const [items, total, rawCategoryCounts] = await Promise.all([
     Book.find(matchQuery)
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -358,6 +436,11 @@ export async function discoverBooks(query, currentUser = null) {
       .populate('ownerId', 'fullName profileImage trustStats')
       .lean(),
     Book.countDocuments(matchQuery),
+    Book.aggregate([
+      { $match: matchQuery },
+      { $group: { _id: '$category', count: { $sum: 1 } } },
+      { $sort: { count: -1, _id: 1 } },
+    ]),
   ]);
 
   return {
@@ -390,6 +473,7 @@ export async function discoverBooks(query, currentUser = null) {
           : null,
       };
     }),
+    categoryCounts: rawCategoryCounts.map((c) => ({ category: c._id, count: c.count })),
     searchCenterSet: Boolean(searchCoords),
     searchZone: searchCoords
       ? buildApproximateZone(searchCoords, currentUser?.id || 'search')

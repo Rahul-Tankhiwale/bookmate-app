@@ -5,6 +5,7 @@ import { aiLimiter } from '../middleware/rateLimitMiddleware.js';
 import { uploadSingleImage } from '../middleware/uploadMiddleware.js';
 import { validateObjectId, validateRequest } from '../middleware/validateMiddleware.js';
 import {
+  checkDuplicateBookSchema,
   createBookSchema,
   discoverBooksSchema,
   updateBookSchema,
@@ -28,6 +29,12 @@ router.post(
   bookController.scanCover
 );
 router.get('/my-library', requireAuth, bookController.getMyLibrary);
+router.get(
+  '/check-duplicate',
+  requireAuth,
+  validateRequest(checkDuplicateBookSchema),
+  bookController.checkDuplicate
+);
 router.post(
   '/',
   requireAuth,

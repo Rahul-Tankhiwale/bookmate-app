@@ -244,7 +244,9 @@ export async function getLocalReaderMatches(userId, { scope = 'all', page = 1, l
   }
 
   const users = await User.find(filter)
-    .select('fullName profileImage.url location.country location.state location.city location.pinCode location.countryLower location.stateLower location.cityLower')
+    .select(
+      'fullName profileImage.url trustStats location.country location.state location.city location.pinCode location.countryLower location.stateLower location.cityLower'
+    )
     .lean();
 
   const matchRank = { SAME_PIN: 1, SAME_CITY: 2, SAME_STATE: 3 };
@@ -255,6 +257,7 @@ export async function getLocalReaderMatches(userId, { scope = 'all', page = 1, l
         _id: u._id,
         fullName: u.fullName,
         profileImage: u.profileImage?.url ? { url: u.profileImage.url } : null,
+        trustStats: normalizeTrustStats(u.trustStats),
         location: {
           country: u.location?.country || null,
           state: u.location?.state || null,

@@ -5,6 +5,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   CircularProgress,
   FormControl,
   InputLabel,
@@ -14,7 +15,8 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { extractErrorMessage } from '../../api/apiClient.js';
 import { bookApi } from '../../api/bookApi.js';
 import { compressImageFile } from '../../utils/imageCompress.js';
@@ -54,9 +56,81 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
   const [scanBusy, setScanBusy] = useState(false);
   const [liveScannerOpen, setLiveScannerOpen] = useState(false);
   const [lookupNotice, setLookupNotice] = useState('');
+  const navigate = useNavigate();
   const [localError, setLocalError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [isbnWarnMsg, setIsbnWarnMsg] = useState('');
+  const [duplicateDialog, setDuplicateDialog] = useState({ open: false, title: '', message: '' });
+  const [duplicateMatch, setDuplicateMatch] = useState(null);
+  const [ignoredDuplicateKey, setIgnoredDuplicateKey] = useState('');
+  const [reactivating, setReactivating] = useState(false);
+  const dupAbortRef = useRef(null);
+  const dupRequestSeqRef = useRef(0);
+  const lastCheckedKeyRef = useRef('');
+
+  const runDuplicatePrecheck = useCallback(
+    async ({ isbnVal, titleVal, authorVal }) => {
+      const cleanedIsbn = String(isbnVal || '').trim().replace(/[-\s]/g, '').toUpperCase();
+      const validIsbnLength = cleanedIsbn.length === 10 || cleanedIsbn.length === 13;
+      const cleanTitle = String(titleVal || '').trim();
+      const cleanAuthor = String(authorVal || '').trim();
+
+      if (!validIsbnLength && (cleanTitle.length < 2 || cleanAuthor.length < 2)) {
+        lastCheckedKeyRef.current = '';
+        setDuplicateMatch(null);
+        return;
+      }
+
+      const queryKey = `${validIsbnLength ? cleanedIsbn : ''}|${cleanTitle}|${cleanAuthor}|${initialValues._id || ''}`;
+      if (lastCheckedKeyRef.current === queryKey) {
+        return;
+      }
+      lastCheckedKeyRef.current = queryKey;
+
+      if (dupAbortRef.current) {
+        dupAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      dupAbortRef.current = controller;
+      const reqSeq = ++dupRequestSeqRef.current;
+
+      try {
+        const res = await bookApi.checkDuplicate(
+          {
+            ...(validIsbnLength ? { isbn: cleanedIsbn } : {}),
+            ...(cleanTitle ? { title: cleanTitle } : {}),
+            ...(cleanAuthor ? { author: cleanAuthor } : {}),
+            ...(initialValues._id ? { excludeBookId: initialValues._id } : {}),
+          },
+          controller.signal
+        );
+        if (reqSeq !== dupRequestSeqRef.current) return;
+        const data = res?.data;
+        if (data?.hasDuplicate && data?.existingBook) {
+          setDuplicateMatch(data);
+        } else {
+          setDuplicateMatch(null);
+        }
+      } catch {
+        // Pre-check is best-effort and non-blocking; ignore aborted or offline failures
+      }
+    },
+    [initialValues._id]
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      runDuplicatePrecheck({ isbnVal: isbn, titleVal: title, authorVal: author });
+    }, 450);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [isbn, title, author, runDuplicatePrecheck]);
+
+  useEffect(() => {
+    return () => {
+      if (dupAbortRef.current) dupAbortRef.current.abort();
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -130,6 +204,11 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
         setLookupNotice(
           `Auto-filled details and suggested "${scanned.condition || 'Good'}" condition from your cover photo. Review before saving.`
         );
+        runDuplicatePrecheck({
+          isbnVal: scanned.isbn || isbn,
+          titleVal: scanned.title || title,
+          authorVal: scanned.author || author,
+        });
       }
     } catch (err) {
       setLocalError(extractErrorMessage(err));
@@ -169,6 +248,11 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
           setAutoCoverUrl(found.coverUrl);
         }
         setLookupNotice('Auto-filled details from Open Library. Review fields before saving.');
+        runDuplicatePrecheck({
+          isbnVal: found.isbn || cleaned,
+          titleVal: found.title || title,
+          authorVal: found.author || author,
+        });
       }
     } catch (err) {
       setLocalError(extractErrorMessage(err));
@@ -177,12 +261,38 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
     }
   };
 
-  const submitForm = async (confirmDuplicateIsbn = false) => {
+  const currentDuplicateKey = duplicateMatch?.existingBook
+    ? `${duplicateMatch.existingBook._id}:${duplicateMatch.matchReason}`
+    : '';
+  const showDuplicateBanner = Boolean(
+    duplicateMatch?.existingBook && ignoredDuplicateKey !== currentDuplicateKey
+  );
+
+  const handleReactivateExisting = async () => {
+    const existing = duplicateMatch?.existingBook;
+    if (!existing?._id) return;
+    setReactivating(true);
+    setLocalError('');
+    try {
+      await bookApi.updateStatus(existing._id, 'Available');
+      navigate('/my-library');
+    } catch (err) {
+      setLocalError(extractErrorMessage(err));
+    } finally {
+      setReactivating(false);
+    }
+  };
+
+  const submitForm = async (confirmDuplicateFlag = false) => {
     setLocalError('');
     if (!title.trim() || !author.trim()) {
       setLocalError('Title and author are required.');
       return;
     }
+
+    const userAlreadyConfirmed =
+      confirmDuplicateFlag ||
+      Boolean(currentDuplicateKey && ignoredDuplicateKey === currentDuplicateKey);
 
     const fd = new FormData();
     fd.append('title', title.trim());
@@ -193,7 +303,10 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
     fd.append('condition', condition);
     fd.append('listingMode', listingMode);
     fd.append('borrowDurationDays', String(borrowDurationDays));
-    if (confirmDuplicateIsbn) fd.append('confirmDuplicateIsbn', 'true');
+    if (userAlreadyConfirmed) {
+      fd.append('confirmDuplicateIsbn', 'true');
+      fd.append('confirmDuplicate', 'true');
+    }
     if (coverFile) {
       fd.append('coverImage', coverFile);
     } else if (autoCoverUrl) {
@@ -204,8 +317,25 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
     try {
       await onSubmit(fd);
     } catch (err) {
-      if (err?.response?.data?.code === 'DUPLICATE_OWN_ISBN') {
-        setIsbnWarnMsg(err.response.data.message);
+      const code = err?.response?.data?.code;
+      if (code === 'DUPLICATE_OWN_ISBN' || code === 'DUPLICATE_OWN_BOOK') {
+        const detail = err?.response?.data?.errors?.[0];
+        if (detail?.existingBook) {
+          setDuplicateMatch({
+            hasDuplicate: true,
+            matchReason: detail.matchReason || 'isbn',
+            matchMessage: err.response.data.message,
+            existingBook: detail.existingBook,
+          });
+        }
+        setDuplicateDialog({
+          open: true,
+          title:
+            code === 'DUPLICATE_OWN_ISBN'
+              ? 'Duplicate ISBN in Your Library'
+              : 'Duplicate Book in Your Library',
+          message: err.response.data.message,
+        });
       } else {
         setLocalError(err?.response?.data?.message || err?.message || 'Could not save book');
       }
@@ -227,6 +357,70 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
       <Stack spacing={2.5}>
         {(localError || error) && <Alert severity="error">{localError || error}</Alert>}
         {lookupNotice && <Alert severity="success">{lookupNotice}</Alert>}
+        {showDuplicateBanner && (
+          <Alert severity="warning" data-testid="duplicate-book-warning">
+            <Stack spacing={1}>
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                <Typography variant="subtitle2" fontWeight={700}>
+                  {duplicateMatch.existingBook.status === 'Inactive'
+                    ? 'Inactive Copy Already in Your Library'
+                    : 'Possible Duplicate in Your Library'}
+                </Typography>
+                <Chip
+                  size="small"
+                  label={`Status: ${duplicateMatch.existingBook.status}`}
+                  color={duplicateMatch.existingBook.status === 'Inactive' ? 'default' : 'warning'}
+                />
+                {duplicateMatch.existingBook.condition && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={`Condition: ${duplicateMatch.existingBook.condition}`}
+                  />
+                )}
+              </Stack>
+              <Typography variant="body2">{duplicateMatch.matchMessage}</Typography>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  component={RouterLink}
+                  to={`/books/${duplicateMatch.existingBook._id}`}
+                >
+                  View Existing
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  component={RouterLink}
+                  to={`/books/${duplicateMatch.existingBook._id}/edit`}
+                >
+                  Edit Existing
+                </Button>
+                {duplicateMatch.existingBook.status === 'Inactive' && (
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="warning"
+                    disabled={reactivating}
+                    onClick={handleReactivateExisting}
+                  >
+                    {reactivating ? 'Reactivating...' : 'Reactivate Copy'}
+                  </Button>
+                )}
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => setIgnoredDuplicateKey(currentDuplicateKey)}
+                >
+                  List Second Copy Anyway
+                </Button>
+              </Stack>
+            </Stack>
+          </Alert>
+        )}
 
         <Box
           sx={{
@@ -430,13 +624,13 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
       </Stack>
 
       <ConfirmDialog
-        open={Boolean(isbnWarnMsg)}
-        title="Duplicate ISBN in Your Library"
-        message={isbnWarnMsg}
+        open={duplicateDialog.open}
+        title={duplicateDialog.title}
+        message={duplicateDialog.message}
         confirmLabel="Add Second Copy Anyway"
-        onClose={() => setIsbnWarnMsg('')}
+        onClose={() => setDuplicateDialog({ open: false, title: '', message: '' })}
         onConfirm={() => {
-          setIsbnWarnMsg('');
+          setDuplicateDialog({ open: false, title: '', message: '' });
           submitForm(true);
         }}
       />

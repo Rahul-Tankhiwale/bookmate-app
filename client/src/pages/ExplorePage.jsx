@@ -23,6 +23,7 @@ import {
   Typography,
 } from '@mui/material';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { extractErrorMessage } from '../api/apiClient.js';
 import { authApi } from '../api/authApi.js';
 import { bookApi } from '../api/bookApi.js';
@@ -45,17 +46,37 @@ const NeighborhoodMap = lazy(() =>
 export default function ExplorePage() {
   const { isAuthenticated } = useAuth();
   const { searchLocation, radiusKm, setRadiusKm } = useLocationContext();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [locModalOpen, setLocModalOpen] = useState(false);
 
-  const [queryText, setQueryText] = useState('');
+  const initialCategory = searchParams.get('category') || '';
+  const validInitialCategory = BOOK_CATEGORIES.includes(initialCategory) ? initialCategory : '';
+  const initialQuery = searchParams.get('q') || '';
+  const initialMode = ['borrow', 'exchange'].includes(searchParams.get('listingMode'))
+    ? searchParams.get('listingMode')
+    : '';
+  const initialScope = ['all', 'same_pin', 'same_city', 'same_state'].includes(
+    searchParams.get('matchScope')
+  )
+    ? searchParams.get('matchScope')
+    : 'all';
+
+  const [queryText, setQueryText] = useState(initialQuery);
   const debouncedQuery = useDebounce(queryText, 350);
 
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState(validInitialCategory);
   const [condition, setCondition] = useState('');
-  const [listingMode, setListingMode] = useState('');
-  const [matchScope, setMatchScope] = useState('all');
+  const [listingMode, setListingMode] = useState(initialMode);
+  const [matchScope, setMatchScope] = useState(initialScope);
   const [sort, setSort] = useState('distance');
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const paramCat = searchParams.get('category') || '';
+    const nextCat = BOOK_CATEGORIES.includes(paramCat) ? paramCat : '';
+    setCategory(nextCat);
+    setPage(1);
+  }, [searchParams]);
 
   const [items, setItems] = useState([]);
   const [matchedReaders, setMatchedReaders] = useState([]);
@@ -123,6 +144,7 @@ export default function ExplorePage() {
     setListingMode('');
     setMatchScope('all');
     setPage(1);
+    setSearchParams({}, { replace: true });
   };
 
   return (
@@ -204,8 +226,13 @@ export default function ExplorePage() {
               value={category}
               label="Category"
               onChange={(e) => {
-                setCategory(e.target.value);
+                const nextCat = e.target.value;
+                setCategory(nextCat);
                 setPage(1);
+                const nextParams = new URLSearchParams(searchParams);
+                if (nextCat) nextParams.set('category', nextCat);
+                else nextParams.delete('category');
+                setSearchParams(nextParams, { replace: true });
               }}
             >
               <MenuItem value="">All</MenuItem>
@@ -310,7 +337,19 @@ export default function ExplorePage() {
           </Typography>
           <Stack direction="row" spacing={1.5} sx={{ overflowX: 'auto', pb: 1 }}>
             {matchedReaders.map((reader) => (
-              <Card key={reader._id} sx={{ minWidth: 220, flexShrink: 0 }}>
+              <Card
+                key={reader._id}
+                component={RouterLink}
+                to={`/readers/${reader._id}`}
+                sx={{
+                  minWidth: 220,
+                  flexShrink: 0,
+                  textDecoration: 'none',
+                  color: 'inherit',
+                  transition: 'transform 0.15s ease',
+                  '&:hover': { transform: 'translateY(-2px)' },
+                }}
+              >
                 <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
                   <Stack direction="row" spacing={1.5} alignItems="center">
                     <Avatar src={reader.profileImage?.url || undefined} sx={{ width: 40, height: 40 }}>

@@ -1070,4 +1070,177 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
     URL.createObjectURL = origCreateUrl;
     URL.revokeObjectURL = origRevokeUrl;
   }, 20000);
+
+  it('shows proactive duplicate warning banner for Inactive copies with Reactivate Copy and List Second Copy Anyway actions', async () => {
+    const user = userEvent.setup();
+    const checkSpy = vi.spyOn(bookApi, 'checkDuplicate').mockResolvedValue({
+      success: true,
+      data: {
+        hasDuplicate: true,
+        matchReason: 'title_author_exact',
+        matchMessage:
+          'You already have "Atomic Habits" (Good) marked as Inactive in your library.',
+        existingBook: {
+          _id: 'existing_book_99',
+          title: 'Atomic Habits',
+          author: 'James Clear',
+          condition: 'Good',
+          status: 'Inactive',
+        },
+      },
+    });
+    const statusSpy = vi.spyOn(bookApi, 'updateStatus').mockResolvedValueOnce({ success: true });
+    const onSubmit = vi.fn().mockResolvedValueOnce({});
+
+    renderWithProviders(<BookForm onSubmit={onSubmit} submitLabel="List Book" />);
+
+    fireEvent.change(screen.getByLabelText(/Book Title/i), {
+      target: { value: 'Atomic Habits' },
+    });
+    fireEvent.change(screen.getByLabelText(/Author/i), {
+      target: { value: 'James Clear' },
+    });
+
+    expect(
+      await screen.findByTestId('duplicate-book-warning', {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Inactive Copy Already in Your Library/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /View Existing/i })).toHaveAttribute(
+      'href',
+      '/books/existing_book_99'
+    );
+    expect(screen.getByRole('link', { name: /Edit Existing/i })).toHaveAttribute(
+      'href',
+      '/books/existing_book_99/edit'
+    );
+
+    // 1-click Reactivate Copy calls updateStatus('existing_book_99', 'Available')
+    await user.click(screen.getByRole('button', { name: /Reactivate Copy/i }));
+    expect(statusSpy).toHaveBeenCalledWith('existing_book_99', 'Available');
+
+    // Or user can dismiss and list a second copy with confirmDuplicate=true
+    await user.click(screen.getByRole('button', { name: /List Second Copy Anyway/i }));
+    expect(screen.queryByTestId('duplicate-book-warning')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'List Book' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].get('confirmDuplicate')).toBe('true');
+
+    checkSpy.mockRestore();
+    statusSpy.mockRestore();
+  }, 20000);
+
+  it('displays Active Readers Near You and clickable Genre Quick-Filters on DashboardPage and reads ?category on ExplorePage', async () => {
+    const myLibSpy = vi.spyOn(bookApi, 'getMyLibrary').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const discoverSpy = vi.spyOn(bookApi, 'discover').mockResolvedValue({
+      success: true,
+      data: {
+        items: [],
+        categoryCounts: [
+          { category: 'Technology', count: 5 },
+          { category: 'Fiction', count: 3 },
+        ],
+        searchCenterSet: true,
+      },
+      meta: { page: 1, totalPages: 1, total: 0 },
+    });
+    const incomingSpy = vi.spyOn(requestApi, 'getIncoming').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const sentSpy = vi.spyOn(requestApi, 'getSent').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const notifSpy = vi.spyOn(notificationApi, 'list').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const impactSpy = vi.spyOn(authApi, 'getMyImpact').mockResolvedValueOnce({
+      success: true,
+      data: { impact: { activeTransactions: 0 } },
+    });
+    const txnSpy = vi.spyOn(transactionApi, 'list').mockResolvedValueOnce({
+      success: true,
+      data: { items: [] },
+    });
+    const readersSpy = vi.spyOn(authApi, 'getLocalReaders').mockResolvedValueOnce({
+      success: true,
+      data: {
+        items: [
+          {
+            _id: 'neighbor_1',
+            fullName: 'Priya Kulkarni',
+            matchType: 'SAME_PIN',
+            availableBooksCount: 4,
+            location: { city: 'Pune', pinCode: '411038' },
+            trustStats: { averageRating: 4.9, ratingsCount: 5, completedShares: 6 },
+          },
+          {
+            _id: 'neighbor_2',
+            fullName: 'Amit Joshi',
+            matchType: 'SAME_CITY',
+            availableBooksCount: 2,
+            location: { city: 'Pune', pinCode: '411001' },
+            trustStats: { averageRating: 0, ratingsCount: 0, completedShares: 0 },
+          },
+        ],
+      },
+    });
+
+    renderWithProviders(
+      <AuthProvider>
+        <DashboardPage />
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText(/Active Readers Near You/i)).toBeInTheDocument();
+    expect(await screen.findByText('Priya Kulkarni')).toBeInTheDocument();
+    expect(screen.getByText('Amit Joshi')).toBeInTheDocument();
+    expect(screen.getByText('Same PIN')).toBeInTheDocument();
+    expect(screen.getByText('Same City')).toBeInTheDocument();
+    expect(screen.getByText('4 books')).toBeInTheDocument();
+    expect(screen.getByText('4.9 ★')).toBeInTheDocument();
+
+    const priyaCard = screen.getByText('Priya Kulkarni').closest('a');
+    expect(priyaCard).toHaveAttribute('href', '/readers/neighbor_1');
+
+    const techChip = screen.getByRole('link', { name: /Technology \(5\)/i });
+    expect(techChip).toHaveAttribute('href', '/explore?category=Technology');
+    expect(screen.getByRole('link', { name: /Fiction \(3\)/i })).toHaveAttribute(
+      'href',
+      '/explore?category=Fiction'
+    );
+
+    // ExplorePage initializes category filter from ?category=Technology URL query param
+    discoverSpy.mockClear();
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={['/explore?category=Technology']}>
+          <AuthProvider>
+            <LocationProvider>
+              <ExplorePage />
+            </LocationProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    expect(discoverSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ category: 'Technology' }),
+      expect.anything()
+    );
+
+    myLibSpy.mockRestore();
+    discoverSpy.mockRestore();
+    incomingSpy.mockRestore();
+    sentSpy.mockRestore();
+    notifSpy.mockRestore();
+    impactSpy.mockRestore();
+    txnSpy.mockRestore();
+    readersSpy.mockRestore();
+  }, 15000);
 });
