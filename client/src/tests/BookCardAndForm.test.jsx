@@ -29,6 +29,7 @@ import RegisterPage from '../pages/RegisterPage.jsx';
 import TransactionsPage from '../pages/TransactionsPage.jsx';
 import VerifyEmailPage from '../pages/VerifyEmailPage.jsx';
 import { createAppTheme, theme } from '../theme/theme.js';
+import { compressImageFile } from '../utils/imageCompress.js';
 import { buildSuggestedRequestNotes } from '../utils/requestNoteTemplates.js';
 import { buildWhatsAppUrl } from '../utils/whatsapp.js';
 
@@ -1054,8 +1055,19 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
     expect(submittedFd.get('condition')).toBe('Like New');
     expect(submittedFd.get('coverImage')).toBeInstanceOf(File);
 
+    // Live Camera Scan button opens real-time scanner modal cleanly
+    await user.click(screen.getByRole('button', { name: /Live Camera Scan/i }));
+    expect(await screen.findByText(/Live Book Cover Scanner/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Cancel$/i }));
+
+    // Image compressor guard rejects >20 MB raw and preserves valid small files
+    const hugeFake = new File([new Uint8Array(100)], 'huge.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(hugeFake, 'size', { value: 21 * 1024 * 1024 });
+    await expect(compressImageFile(hugeFake)).rejects.toThrow(/max 20 MB/i);
+    expect(await compressImageFile(photoFile)).toBe(photoFile);
+
     scanSpy.mockRestore();
     URL.createObjectURL = origCreateUrl;
     URL.revokeObjectURL = origRevokeUrl;
-  }, 15000);
+  }, 20000);
 });

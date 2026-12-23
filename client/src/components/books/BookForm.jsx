@@ -1,4 +1,5 @@
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
+import CameraAltIcon from '@mui/icons-material/CameraAlt';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import {
   Alert,
@@ -16,7 +17,9 @@ import {
 import { useEffect, useState } from 'react';
 import { extractErrorMessage } from '../../api/apiClient.js';
 import { bookApi } from '../../api/bookApi.js';
+import { compressImageFile } from '../../utils/imageCompress.js';
 import { ConfirmDialog } from '../common/ConfirmDialog.jsx';
+import { LiveCoverScannerDialog } from './LiveCoverScannerDialog.jsx';
 
 export const BOOK_CATEGORIES = [
   'Fiction',
@@ -49,6 +52,7 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
   const [autoCoverUrl, setAutoCoverUrl] = useState('');
   const [lookupBusy, setLookupBusy] = useState(false);
   const [scanBusy, setScanBusy] = useState(false);
+  const [liveScannerOpen, setLiveScannerOpen] = useState(false);
   const [lookupNotice, setLookupNotice] = useState('');
   const [localError, setLocalError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -60,40 +64,56 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
     };
   }, [localPreviewUrl]);
 
-  const applySelectedCoverFile = (file) => {
+  const applySelectedCoverFile = async (file) => {
     if (!file) {
       if (localPreviewUrl) URL.revokeObjectURL?.(localPreviewUrl);
       setLocalPreviewUrl('');
       setCoverFile(null);
-      return false;
+      return null;
     }
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    if (!file.type?.startsWith('image/')) {
+      setLocalError('Please choose a valid image file (JPEG, PNG, or WebP).');
+      return null;
+    }
+
+    let processed;
+    try {
+      processed = await compressImageFile(file);
+    } catch (err) {
+      setLocalError(err?.message || 'Could not process image file.');
+      return null;
+    }
+
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(processed.type)) {
       setLocalError('Cover image must be JPEG, PNG, or WebP.');
-      return false;
+      return null;
     }
-    if (file.size > 2 * 1024 * 1024) {
+    if (processed.size > 2 * 1024 * 1024) {
       setLocalError('Cover image must be 2 MB or smaller.');
-      return false;
+      return null;
     }
+
     setLocalError('');
     if (localPreviewUrl) URL.revokeObjectURL?.(localPreviewUrl);
-    setLocalPreviewUrl(URL.createObjectURL(file));
-    setCoverFile(file);
-    return true;
+    setLocalPreviewUrl(URL.createObjectURL(processed));
+    setCoverFile(processed);
+    return processed;
   };
 
-  const handleFileChange = (e) => {
-    applySelectedCoverFile(e.target.files?.[0]);
+  const handleFileChange = async (e) => {
+    await applySelectedCoverFile(e.target.files?.[0]);
   };
 
   const runCoverScan = async (file) => {
-    if (!applySelectedCoverFile(file)) return;
     setLocalError('');
     setLookupNotice('');
     setScanBusy(true);
     try {
+      const readyFile = await applySelectedCoverFile(file);
+      if (!readyFile) return;
+
       const fd = new FormData();
-      fd.append('coverImage', file);
+      fd.append('coverImage', readyFile);
       const res = await bookApi.scanCover(fd);
       const scanned = res?.data?.book;
       if (scanned) {
@@ -225,16 +245,29 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
           >
             <Box>
               <Typography variant="subtitle2" fontWeight={700}>
-                Snap a Photo to Auto-Fill (Works Without ISBN)
+                Live Camera or Photo Scan (Works Without ISBN)
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                Upload a front-cover photo to auto-fill Title, Author, Category, Description, and suggested Condition—and attach the cover automatically.
+                Point your live camera or upload any cover photo (automatically compressed) to auto-fill Title, Author, Category, Description, and suggested Condition.
               </Typography>
             </Box>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
               <Button
-                component="label"
+                type="button"
                 variant="contained"
+                size="small"
+                startIcon={
+                  scanBusy ? <CircularProgress size={16} color="inherit" /> : <CameraAltIcon />
+                }
+                disabled={scanBusy}
+                onClick={() => setLiveScannerOpen(true)}
+                sx={{ whiteSpace: 'nowrap' }}
+              >
+                Live Camera Scan
+              </Button>
+              <Button
+                component="label"
+                variant="outlined"
                 size="small"
                 startIcon={
                   scanBusy ? <CircularProgress size={16} color="inherit" /> : <PhotoCameraIcon />
@@ -246,7 +279,7 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
                 <input
                   type="file"
                   hidden
-                  accept="image/jpeg,image/png,image/webp"
+                  accept="image/*"
                   capture="environment"
                   onChange={handleScanCoverInput}
                 />
@@ -351,8 +384,8 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
         <Box>
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
             <Button variant="outlined" component="label">
-              {coverFile ? `Selected: ${coverFile.name}` : 'Upload Cover Image (Optional, <= 2 MB)'}
-              <input type="file" hidden accept="image/jpeg,image/png,image/webp" onChange={handleFileChange} />
+              {coverFile ? `Selected: ${coverFile.name}` : 'Upload Cover Image (Optional — auto-compressed)'}
+              <input type="file" hidden accept="image/*" onChange={handleFileChange} />
             </Button>
             {autoCoverUrl && !coverFile && (
               <Button size="small" color="inherit" onClick={() => setAutoCoverUrl('')}>
@@ -406,6 +439,12 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
           setIsbnWarnMsg('');
           submitForm(true);
         }}
+      />
+
+      <LiveCoverScannerDialog
+        open={liveScannerOpen}
+        onClose={() => setLiveScannerOpen(false)}
+        onCapture={runCoverScan}
       />
     </Box>
   );
