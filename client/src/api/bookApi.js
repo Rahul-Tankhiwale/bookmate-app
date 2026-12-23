@@ -5,6 +5,7 @@ export const bookApi = {
     apiClient.get('/books/discover', { params, signal }).then((r) => r.data),
   lookupIsbn: (isbn) =>
     apiClient.get(`/books/isbn/${encodeURIComponent(isbn)}`).then((r) => r.data),
+  scanCover: (formData) => apiClient.post('/books/scan-cover', formData).then((r) => r.data),
   getMyLibrary: (params) => apiClient.get('/books/my-library', { params }).then((r) => r.data),
   getById: (id, params) => apiClient.get(`/books/${id}`, { params }).then((r) => r.data),
   getAiOverview: (id) => apiClient.post(`/books/${id}/ai-overview`).then((r) => r.data),

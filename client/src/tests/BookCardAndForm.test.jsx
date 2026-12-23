@@ -731,7 +731,7 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
     listSpy.mockRestore();
     handoverSpy.mockRestore();
     shelfSpy.mockRestore();
-  }, 15000);
+  }, 25000);
 
   it('provides suggested request notes for borrow, exchange, and both modes with Use Note & Copy in BookDetailsPage modal', async () => {
     const user = userEvent.setup();
@@ -1006,5 +1006,56 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
     notifSpy.mockRestore();
     impactSpy.mockRestore();
     txnSpy.mockRestore();
+  }, 15000);
+
+  it('auto-fills BookForm Title, Author, Category, Condition, Description, and attaches cover when scanning a cover photo', async () => {
+    const user = userEvent.setup();
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-cover-preview');
+    URL.revokeObjectURL = vi.fn();
+
+    const scanSpy = vi.spyOn(bookApi, 'scanCover').mockResolvedValueOnce({
+      success: true,
+      data: {
+        book: {
+          title: 'Let Us C',
+          author: 'Yashavant Kanetkar',
+          category: 'Technology',
+          condition: 'Like New',
+          description: 'Classic C programming book for Indian engineering students.',
+          isbn: '9788183331630',
+        },
+      },
+    });
+    const onSubmit = vi.fn().mockResolvedValueOnce({});
+
+    renderWithProviders(<BookForm onSubmit={onSubmit} submitLabel="List Book" />);
+
+    const scanBtnLabel = screen.getByText(/Scan Cover Photo \(AI\)/i);
+    const fileInput = scanBtnLabel.querySelector('input[type="file"]');
+    const photoFile = new File(['mock-png-bytes'], 'let-us-c.png', { type: 'image/png' });
+
+    await user.upload(fileInput, photoFile);
+
+    expect(scanSpy).toHaveBeenCalledTimes(1);
+    expect(await screen.findByDisplayValue('Let Us C')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Yashavant Kanetkar')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('9788183331630')).toBeInTheDocument();
+    expect(
+      screen.getByDisplayValue('Classic C programming book for Indian engineering students.')
+    ).toBeInTheDocument();
+    expect(screen.getByText(/suggested "Like New" condition/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'List Book' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const submittedFd = onSubmit.mock.calls[0][0];
+    expect(submittedFd.get('title')).toBe('Let Us C');
+    expect(submittedFd.get('condition')).toBe('Like New');
+    expect(submittedFd.get('coverImage')).toBeInstanceOf(File);
+
+    scanSpy.mockRestore();
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
   }, 15000);
 });

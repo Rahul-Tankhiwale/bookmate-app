@@ -100,3 +100,12 @@ export const getAiOverview = asyncHandler(async (req, res) => {
     data: result,
   });
 });
+
+export const scanCover = asyncHandler(async (req, res) => {
+  const book = await aiBookService.scanBookCover(req.file || null);
+  res.status(200).json({
+    success: true,
+    message: 'Book details extracted from cover photo',
+    data: { book },
+  });
+});

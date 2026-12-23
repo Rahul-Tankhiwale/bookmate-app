@@ -452,4 +452,64 @@ describe('Integration: Books, Geospatial Discovery & Privacy', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('scans a book cover photo via /books/scan-cover using Gemini Vision and validates image magic bytes', async () => {
+    const priya = await registerWithLocation('Priya Scan', 'priya-scan@example.com', 18.51, 73.81);
+
+    const guestRes = await request(app).post('/api/v1/books/scan-cover');
+    expect(guestRes.status).toBe(401);
+
+    const fakePng = Buffer.from('not-a-real-image-at-all');
+    const badMagicRes = await request(app)
+      .post('/api/v1/books/scan-cover')
+      .set('Authorization', `Bearer ${priya.token}`)
+      .attach('coverImage', fakePng, { filename: 'fake.png', contentType: 'image/png' });
+    expect(badMagicRes.status).toBe(400);
+    expect(badMagicRes.body.code).toBe('INVALID_IMAGE_MAGIC_BYTES');
+
+    // Minimal valid PNG header (> 12 bytes)
+    const validPng = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]);
+
+    const originalKey = env.GEMINI_API_KEY;
+    env.GEMINI_API_KEY = 'test_gemini_vision_key';
+
+    const visionPayload = {
+      title: 'Let Us C',
+      author: 'Yashavant Kanetkar',
+      category: 'Technology',
+      condition: 'Good',
+      description: 'Popular introductory textbook on C programming fundamentals and pointers.',
+      isbn: '9788183331630',
+    };
+
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [{ text: JSON.stringify(visionPayload) }],
+            },
+          },
+        ],
+      }),
+    }));
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const scanRes = await request(app)
+        .post('/api/v1/books/scan-cover')
+        .set('Authorization', `Bearer ${priya.token}`)
+        .attach('coverImage', validPng, { filename: 'letusc.png', contentType: 'image/png' });
+
+      expect(scanRes.status).toBe(200);
+      expect(scanRes.body.data.book).toEqual(visionPayload);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      env.GEMINI_API_KEY = originalKey;
+      vi.unstubAllGlobals();
+    }
+  });
 });

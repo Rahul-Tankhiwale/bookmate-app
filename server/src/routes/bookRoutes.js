@@ -20,6 +20,13 @@ router.get(
   bookController.discoverBooks
 );
 router.get('/isbn/:isbn', requireAuth, bookController.lookupIsbn);
+router.post(
+  '/scan-cover',
+  requireAuth,
+  aiLimiter,
+  uploadSingleImage('coverImage'),
+  bookController.scanCover
+);
 router.get('/my-library', requireAuth, bookController.getMyLibrary);
 router.post(
   '/',

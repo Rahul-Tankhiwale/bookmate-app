@@ -1,4 +1,5 @@
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
+import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import {
   Alert,
   Box,
@@ -47,6 +48,7 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
   const [localPreviewUrl, setLocalPreviewUrl] = useState('');
   const [autoCoverUrl, setAutoCoverUrl] = useState('');
   const [lookupBusy, setLookupBusy] = useState(false);
+  const [scanBusy, setScanBusy] = useState(false);
   const [lookupNotice, setLookupNotice] = useState('');
   const [localError, setLocalError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -54,30 +56,73 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
 
   useEffect(() => {
     return () => {
-      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+      if (localPreviewUrl) URL.revokeObjectURL?.(localPreviewUrl);
     };
   }, [localPreviewUrl]);
 
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
+  const applySelectedCoverFile = (file) => {
     if (!file) {
-      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+      if (localPreviewUrl) URL.revokeObjectURL?.(localPreviewUrl);
       setLocalPreviewUrl('');
       setCoverFile(null);
-      return;
+      return false;
     }
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setLocalError('Cover image must be JPEG, PNG, or WebP.');
-      return;
+      return false;
     }
     if (file.size > 2 * 1024 * 1024) {
       setLocalError('Cover image must be 2 MB or smaller.');
-      return;
+      return false;
     }
     setLocalError('');
-    if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    if (localPreviewUrl) URL.revokeObjectURL?.(localPreviewUrl);
     setLocalPreviewUrl(URL.createObjectURL(file));
     setCoverFile(file);
+    return true;
+  };
+
+  const handleFileChange = (e) => {
+    applySelectedCoverFile(e.target.files?.[0]);
+  };
+
+  const runCoverScan = async (file) => {
+    if (!applySelectedCoverFile(file)) return;
+    setLocalError('');
+    setLookupNotice('');
+    setScanBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('coverImage', file);
+      const res = await bookApi.scanCover(fd);
+      const scanned = res?.data?.book;
+      if (scanned) {
+        if (scanned.title) setTitle(scanned.title);
+        if (scanned.author) setAuthor(scanned.author);
+        if (scanned.category && BOOK_CATEGORIES.includes(scanned.category)) {
+          setCategory(scanned.category);
+        }
+        if (scanned.condition && BOOK_CONDITIONS.includes(scanned.condition)) {
+          setCondition(scanned.condition);
+        }
+        if (scanned.description) setDescription(scanned.description);
+        if (scanned.isbn) setIsbn(scanned.isbn);
+        setLookupNotice(
+          `Auto-filled details and suggested "${scanned.condition || 'Good'}" condition from your cover photo. Review before saving.`
+        );
+      }
+    } catch (err) {
+      setLocalError(extractErrorMessage(err));
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
+  const handleScanCoverInput = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await runCoverScan(file);
   };
 
   const handleLookupIsbn = async () => {
@@ -162,6 +207,65 @@ export function BookForm({ initialValues = {}, onSubmit, submitLabel = 'Save Boo
       <Stack spacing={2.5}>
         {(localError || error) && <Alert severity="error">{localError || error}</Alert>}
         {lookupNotice && <Alert severity="success">{lookupNotice}</Alert>}
+
+        <Box
+          sx={{
+            p: 2,
+            borderRadius: 2,
+            bgcolor: 'surface.accent',
+            border: '1px solid',
+            borderColor: 'surface.accentBorder',
+          }}
+        >
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            justifyContent="space-between"
+            alignItems={{ xs: 'flex-start', sm: 'center' }}
+            spacing={1.5}
+          >
+            <Box>
+              <Typography variant="subtitle2" fontWeight={700}>
+                Snap a Photo to Auto-Fill (Works Without ISBN)
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Upload a front-cover photo to auto-fill Title, Author, Category, Description, and suggested Condition—and attach the cover automatically.
+              </Typography>
+            </Box>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button
+                component="label"
+                variant="contained"
+                size="small"
+                startIcon={
+                  scanBusy ? <CircularProgress size={16} color="inherit" /> : <PhotoCameraIcon />
+                }
+                disabled={scanBusy}
+                sx={{ whiteSpace: 'nowrap' }}
+              >
+                {scanBusy ? 'Scanning Cover...' : 'Scan Cover Photo (AI)'}
+                <input
+                  type="file"
+                  hidden
+                  accept="image/jpeg,image/png,image/webp"
+                  capture="environment"
+                  onChange={handleScanCoverInput}
+                />
+              </Button>
+              {coverFile && (
+                <Button
+                  type="button"
+                  size="small"
+                  variant="outlined"
+                  disabled={scanBusy}
+                  onClick={() => runCoverScan(coverFile)}
+                  sx={{ whiteSpace: 'nowrap' }}
+                >
+                  Re-Scan Photo
+                </Button>
+              )}
+            </Stack>
+          </Stack>
+        </Box>
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'flex-start' }}>
           <TextField

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { Book } from '../models/Book.js';
+import { assertValidImageMagicBytes } from '../middleware/uploadMiddleware.js';
+import { BOOK_CATEGORIES, BOOK_CONDITIONS, Book } from '../models/Book.js';
 import { BookInsightCache } from '../models/BookInsightCache.js';
 import { AppError } from '../utils/AppError.js';
 import { cleanIsbnInput } from './isbnLookupService.js';
@@ -10,6 +11,15 @@ const aiOverviewResponseSchema = z.object({
   summaryBullets: z.array(z.string().trim().min(5).max(240)).length(3),
   idealFor: z.string().trim().min(5).max(220),
   similarBooks: z.array(z.string().trim().min(2).max(120)).min(1).max(3),
+});
+
+const coverScanResponseSchema = z.object({
+  title: z.string().trim().min(1).max(150),
+  author: z.string().trim().max(100),
+  category: z.enum(BOOK_CATEGORIES),
+  condition: z.enum(BOOK_CONDITIONS),
+  description: z.string().trim().max(2000),
+  isbn: z.string().trim().max(20),
 });
 
 export function buildInsightCacheKey(book) {
@@ -61,12 +71,12 @@ function buildGeminiPrompt(book) {
   ].join('\n');
 }
 
-async function generateViaGemini(book) {
+async function callGeminiJson({ parts, temperature = 0.4, timeoutMs = 12000 }) {
   const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new AppError(
       503,
-      'Quick AI Overview is not enabled yet on this server (missing GEMINI_API_KEY).',
+      'AI features are not enabled yet on this server (missing GEMINI_API_KEY).',
       'AI_NOT_CONFIGURED'
     );
   }
@@ -82,18 +92,18 @@ async function generateViaGemini(book) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: buildGeminiPrompt(book) }] }],
+        contents: [{ parts }],
         generationConfig: {
           responseMimeType: 'application/json',
-          temperature: 0.4,
+          temperature,
         },
       }),
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     throw new AppError(
       503,
-      'AI overview service timed out or could not be reached. Please try again shortly.',
+      'AI service timed out or could not be reached. Please try again shortly.',
       'AI_SERVICE_UNAVAILABLE'
     );
   }
@@ -108,7 +118,7 @@ async function generateViaGemini(book) {
     if (res.status === 429) {
       throw new AppError(
         429,
-        'AI overview quota reached right now. Please try again in a little while.',
+        'AI quota reached right now. Please try again in a little while.',
         'AI_RATE_LIMITED'
       );
     }
@@ -128,14 +138,14 @@ async function generateViaGemini(book) {
     }
     throw new AppError(
       502,
-      'AI overview provider returned a temporary error. Please try again shortly.',
+      'AI provider returned a temporary error. Please try again shortly.',
       'AI_PROVIDER_ERROR'
     );
   }
 
   const payload = await res.json();
-  const parts = payload?.candidates?.[0]?.content?.parts || [];
-  const rawText = parts
+  const responseParts = payload?.candidates?.[0]?.content?.parts || [];
+  const rawText = responseParts
     .filter((p) => !p.thought && typeof p.text === 'string')
     .map((p) => p.text)
     .join('\n');
@@ -147,12 +157,19 @@ async function generateViaGemini(book) {
     .trim();
   const jsonText = strippedFences.match(/\{[\s\S]*\}/)?.[0] || strippedFences;
 
-  let parsedJson;
   try {
-    parsedJson = JSON.parse(jsonText);
+    return JSON.parse(jsonText);
   } catch {
-    throw new AppError(502, 'Could not parse AI overview response.', 'AI_INVALID_RESPONSE');
+    throw new AppError(502, 'Could not parse AI response.', 'AI_INVALID_RESPONSE');
   }
+}
+
+async function generateViaGemini(book) {
+  const parsedJson = await callGeminiJson({
+    parts: [{ text: buildGeminiPrompt(book) }],
+    temperature: 0.4,
+    timeoutMs: 12000,
+  });
 
   const normalized = {
     readingVibeAndPace: String(parsedJson?.readingVibeAndPace || '').trim().slice(0, 120),
@@ -231,4 +248,78 @@ export async function getOrGenerateBookOverview(bookId) {
     overview: formatOverviewDoc(saved),
     cached: false,
   };
+}
+
+function matchEnumCaseInsensitive(value, allowedValues, fallback) {
+  const clean = String(value || '').trim().toLowerCase();
+  const matched = allowedValues.find((item) => item.toLowerCase() === clean);
+  return matched || fallback;
+}
+
+function buildCoverScanPrompt() {
+  return [
+    'You are BookMate, a book cataloging assistant.',
+    'Inspect this book cover photo (front, back, or title page) and extract listing metadata.',
+    'Return ONLY a valid JSON object with this exact shape:',
+    '{',
+    '  "title": "Exact book title visible on the cover",',
+    '  "author": "Author name(s) visible on the cover or empty string if unreadable",',
+    `  "category": "Exactly one of: ${BOOK_CATEGORIES.join(', ')}",`,
+    `  "condition": "Visible physical condition — exactly one of: ${BOOK_CONDITIONS.join(', ')}",`,
+    '  "description": "Concise 2-sentence reader-friendly description of what this book covers",',
+    '  "isbn": "10 or 13 digit ISBN if visible on the image, otherwise empty string"',
+    '}',
+  ].join('\n');
+}
+
+/**
+ * Extracts book metadata and estimated condition from an uploaded book cover photo using Gemini Vision.
+ */
+export async function scanBookCover(file) {
+  if (!file || !file.buffer) {
+    throw new AppError(
+      400,
+      'Please select a book cover photo (JPEG, PNG, or WebP).',
+      'COVER_IMAGE_REQUIRED'
+    );
+  }
+
+  assertValidImageMagicBytes(file.buffer);
+
+  const parsedJson = await callGeminiJson({
+    parts: [
+      {
+        inline_data: {
+          mime_type: file.mimetype || 'image/jpeg',
+          data: file.buffer.toString('base64'),
+        },
+      },
+      { text: buildCoverScanPrompt() },
+    ],
+    temperature: 0.2,
+    timeoutMs: 15000,
+  });
+
+  const rawIsbn = cleanIsbnInput(parsedJson?.isbn);
+  const cleanIsbn = /^(\d{9}[\dX]|\d{13})$/.test(rawIsbn) ? rawIsbn : '';
+
+  const normalized = {
+    title: String(parsedJson?.title || '').trim().slice(0, 150),
+    author: String(parsedJson?.author || '').trim().slice(0, 100),
+    category: matchEnumCaseInsensitive(parsedJson?.category, BOOK_CATEGORIES, 'Other'),
+    condition: matchEnumCaseInsensitive(parsedJson?.condition, BOOK_CONDITIONS, 'Good'),
+    description: String(parsedJson?.description || '').trim().slice(0, 2000),
+    isbn: cleanIsbn,
+  };
+
+  const validated = coverScanResponseSchema.safeParse(normalized);
+  if (!validated.success) {
+    throw new AppError(
+      422,
+      'Could not read a clear book title from this photo. Try a clearer front-cover image or enter details manually.',
+      'AI_UNREADABLE_COVER'
+    );
+  }
+
+  return validated.data;
 }
