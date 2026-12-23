@@ -172,7 +172,7 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
 
     const navLinks = screen.getAllByRole('link', { name: /How It Works/i });
     expect(navLinks.some((el) => el.getAttribute('href') === '/how-it-works')).toBe(true);
-    expect(screen.getByRole('link', { name: /FAQ/i })).toHaveAttribute('href', '/faq');
+    expect(screen.getByRole('link', { name: /^FAQ$/i })).toHaveAttribute('href', '/faq');
     expect(screen.getByRole('link', { name: /Contact Us/i })).toHaveAttribute('href', '/contact');
     expect(screen.getByRole('link', { name: /About Us/i })).toHaveAttribute('href', '/about');
     expect(screen.getByRole('heading', { name: /How This Platform Works/i })).toBeInTheDocument();
@@ -180,6 +180,9 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
     expect(screen.getAllByRole('img')).toHaveLength(6);
     expect(screen.getByText(/How Communication Works Between Readers/i)).toBeInTheDocument();
     expect(screen.getByText(/1-Click WhatsApp Chat/i)).toBeInTheDocument();
+    expect(screen.getByText(/Smart Tools & Trust Safeguards Built In/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Smart Duplicate Guard/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/4-Digit OTP & QR Proof/i)).toBeInTheDocument();
   });
 
   it('renders FaqPage, AboutUsPage, and ContactUsPage', () => {
@@ -397,6 +400,10 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
       '/explore'
     );
     expect(screen.getByText(/Built for Safe Local Book Sharing/i)).toBeInTheDocument();
+    expect(screen.getByText(/List Books in Seconds With AI & Duplicate Guard/i)).toBeInTheDocument();
+    expect(screen.getByText(/Track Savings, Deadlines & Neighbors Near You/i)).toBeInTheDocument();
+    expect(screen.getByText(/From Shelf to Handover in 4 Simple Steps/i)).toBeInTheDocument();
+    expect(screen.getByText(/4-Digit OTP & QR Handover Proof/i)).toBeInTheDocument();
   });
 
   it('renders ReaderShelfPage and navbar dropdown menu cleanly', async () => {
