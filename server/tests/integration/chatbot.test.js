@@ -40,6 +40,15 @@ describe('Integration: 2-Tier BookMate Support & Troubleshooting Chatbot', () =>
       expect(faqRes.body.data.suggestedActions.some((a) => a.to === '/profile')).toBe(true);
       expect(fetchMock).not.toHaveBeenCalled();
 
+      const founderRes = await request(app).post('/api/v1/chat/ask').send({
+        message: 'Who built this website and who is the founder?',
+        currentPath: '/',
+      });
+      expect(founderRes.status).toBe(200);
+      expect(founderRes.body.data.source).toBe('knowledge_base');
+      expect(founderRes.body.data.reply).toContain('Rahul Tankhiwale');
+      expect(fetchMock).not.toHaveBeenCalled();
+
       const badReq = await request(app).post('/api/v1/chat/ask').send({ message: '' });
       expect(badReq.status).toBe(400);
     } finally {

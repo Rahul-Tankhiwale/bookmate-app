@@ -32,7 +32,7 @@ export const STARTER_PROMPTS = [
 ];
 
 export const PLATFORM_GROUNDING_CONTEXT = `
-BookMate is a free neighborhood peer-to-peer book sharing, borrowing, and 1-for-1 exchange web application.
+BookMate is a free neighborhood peer-to-peer book sharing, borrowing, and 1-for-1 exchange web application built and founded by Rahul Tankhiwale.
 Core facts & workflows:
 1. Accounts & Location (/register, /profile):
    - Users sign up with Name, Email, WhatsApp number, Country, State, City, PIN/Postal Code, and optional GPS.
@@ -62,6 +62,40 @@ Core facts & workflows:
 `.trim();
 
 const KNOWLEDGE_ENTRIES = [
+  {
+    id: 'founder_developer',
+    phrases: [
+      'who built this',
+      'who build this',
+      'who developed',
+      'who devloped',
+      'who created',
+      'who made this',
+      'who is the founder',
+      'who is founder',
+      'who owns this website',
+      'developer of bookmate',
+    ],
+    keywords: [
+      'founder',
+      'creator',
+      'developer',
+      'developers',
+      'built',
+      'build',
+      'developed',
+      'created',
+      'rahul',
+      'tankhiwale',
+    ],
+    routeBoosts: ['/about'],
+    reply:
+      'BookMate was designed, developed, and founded by Rahul Tankhiwale as a free local peer-to-peer book sharing, borrowing, and exchange platform.',
+    suggestedActions: [
+      { label: 'About BookMate', to: '/about' },
+      { label: 'Contact Us', to: '/contact' },
+    ],
+  },
   {
     id: 'how_it_works',
     phrases: [
