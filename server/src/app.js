@@ -12,6 +12,7 @@ import { apiLimiter } from './middleware/rateLimitMiddleware.js';
 import adminRoutes from './routes/adminRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import bookRoutes from './routes/bookRoutes.js';
+import chatbotRoutes from './routes/chatbotRoutes.js';
 import disputeRoutes from './routes/disputeRoutes.js';
 import locationRoutes from './routes/locationRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
@@ -74,6 +75,7 @@ export function createApp() {
   app.use('/api/v1/notifications', notificationRoutes);
   app.use('/api/v1/disputes', disputeRoutes);
   app.use('/api/v1/support', supportRoutes);
+  app.use('/api/v1/chat', chatbotRoutes);
   app.use('/api/v1/admin', adminRoutes);
 
   app.use(notFoundHandler);

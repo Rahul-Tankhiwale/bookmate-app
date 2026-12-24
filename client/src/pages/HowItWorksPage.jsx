@@ -41,7 +41,7 @@ const WORKFLOW_STEPS = [
     points: [
       'Your exact home coordinates and WhatsApp number stay private on registration.',
       'Other readers see only blurred ~900 m map zones, approximate distance, and Same PIN / Same City badges.',
-      'Every member gets a shareable Public Reader Shelf (/readers/:id) with a downloadable QR code for college or society groups.',
+      'Every member gets a shareable Public Reader Shelf with a downloadable QR code for college or society groups.',
     ],
   },
   {

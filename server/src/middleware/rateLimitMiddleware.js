@@ -73,3 +73,17 @@ export const aiLimiter = rateLimit({
     errors: [],
   },
 });
+
+export const chatLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 30 : 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: shouldSkip,
+  message: {
+    success: false,
+    code: 'CHAT_RATE_LIMITED',
+    message: 'Too many support chat messages. Please wait a few minutes before sending more.',
+    errors: [],
+  },
+});

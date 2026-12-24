@@ -34,6 +34,7 @@ import { useNotifications } from '../../context/NotificationContext.jsx';
 import { useThemeMode } from '../../context/ThemeContext.jsx';
 import { AnimatedLogo } from '../common/AnimatedLogo.jsx';
 import { PageSeo } from '../common/PageSeo.jsx';
+import { SupportChatbot } from '../common/SupportChatbot.jsx';
 import { Footer } from './Footer.jsx';
 
 const PRIVATE_ROUTE_TITLES = [
@@ -541,6 +542,7 @@ export function Layout({ pageLoader = null }) {
       </Container>
 
       <Footer />
+      <SupportChatbot />
     </Box>
   );
 }

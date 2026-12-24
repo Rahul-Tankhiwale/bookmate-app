@@ -10,6 +10,7 @@ import { ThemeModeProvider, useThemeMode } from '../context/ThemeContext.jsx';
 import { apiClient, extractErrorMessage } from '../api/apiClient.js';
 import { authApi } from '../api/authApi.js';
 import { bookApi, notificationApi, requestApi, reviewApi, transactionApi } from '../api/bookApi.js';
+import { chatbotApi } from '../api/chatbotApi.js';
 import { BookCard } from '../components/books/BookCard.jsx';
 import { BookForm } from '../components/books/BookForm.jsx';
 import { NeighborhoodMap } from '../components/books/NeighborhoodMap.jsx';
@@ -1249,5 +1250,73 @@ describe('Frontend Components: BookCard, BookForm & EmptyState', () => {
     impactSpy.mockRestore();
     txnSpy.mockRestore();
     readersSpy.mockRestore();
+  }, 15000);
+
+  it('opens SupportChatbot floating widget, handles predefined quick questions & custom troubleshooting prompts', async () => {
+    const user = userEvent.setup();
+    const sugSpy = vi.spyOn(chatbotApi, 'getSuggestions').mockResolvedValueOnce({
+      success: true,
+      data: {
+        starterPrompts: ['How does BookMate work?', 'Who can see my WhatsApp number?'],
+      },
+    });
+    const askSpy = vi
+      .spyOn(chatbotApi, 'ask')
+      .mockResolvedValueOnce({
+        success: true,
+        data: {
+          source: 'knowledge_base',
+          reply: 'BookMate protects your WhatsApp number using Option A progressive reveal.',
+          suggestedActions: [{ label: 'Check Profile WhatsApp', to: '/profile' }],
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: {
+          source: 'ai_assistant',
+          reply: 'Expand your Explore radius to 25 km and verify your PIN code.',
+          suggestedActions: [{ label: 'Open Explore', to: '/explore' }],
+        },
+      });
+
+    renderWithProviders(
+      <AuthProvider>
+        <NotificationProvider>
+          <Layout />
+        </NotificationProvider>
+      </AuthProvider>
+    );
+
+    const openBtn = screen.getByRole('button', { name: /Open BookMate Support Assistant/i });
+    await user.click(openBtn);
+
+    expect(await screen.findByRole('dialog', { name: /BookMate Support Assistant/i })).toBeInTheDocument();
+    expect(await screen.findByText('Who can see my WhatsApp number?')).toBeInTheDocument();
+
+    // Click a predefined starter prompt chip
+    await user.click(screen.getByText('Who can see my WhatsApp number?'));
+    expect(
+      await screen.findByText(/BookMate protects your WhatsApp number using Option A/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText('Instant Guide')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Check Profile WhatsApp/i })).toHaveAttribute(
+      'href',
+      '/profile'
+    );
+
+    // Send a custom troubleshooting prompt
+    fireEvent.change(screen.getByPlaceholderText(/Ask a question or describe an issue/i), {
+      target: { value: 'Why are no books near me?' },
+    });
+    await user.click(screen.getByRole('button', { name: /Send support message/i }));
+
+    expect(
+      await screen.findByText(/Expand your Explore radius to 25 km and verify your PIN code\./i)
+    ).toBeInTheDocument();
+    expect(screen.getByText('AI Assistant')).toBeInTheDocument();
+    expect(askSpy).toHaveBeenCalledTimes(2);
+
+    sugSpy.mockRestore();
+    askSpy.mockRestore();
   }, 15000);
 });
