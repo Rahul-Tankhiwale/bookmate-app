@@ -109,7 +109,7 @@ export default function LandingPage() {
   const { isAuthenticated } = useAuth();
   const origin =
     import.meta.env.VITE_SITE_URL?.trim().replace(/\/+$/, '') ||
-    (typeof window !== 'undefined' ? window.location.origin : 'https://bookmate.pages.dev');
+    (typeof window !== 'undefined' ? window.location.origin : 'https://bookmate-app.pages.dev');
 
   return (
     <Stack spacing={5}>

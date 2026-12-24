@@ -25,4 +25,4 @@ Disallow: /reset-password
 Disallow: /verify-email
 Disallow: /api/
 
-Sitemap: https://bookmate.pages.dev/sitemap.xml
+Sitemap: https://bookmate-app.pages.dev/sitemap.xml

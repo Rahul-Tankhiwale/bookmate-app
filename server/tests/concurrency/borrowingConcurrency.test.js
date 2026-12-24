@@ -631,4 +631,51 @@ describe('Concurrency & Lifecycle: Borrowing & Exchange Engine', () => {
     expect(reactivateRes.status).toBe(200);
     expect(reactivateRes.body.data.user.accountStatus).toBe('active');
   });
+
+  it('locks handover OTP verification for 15 minutes after 5 failed attempts (429 OTP_LOCKED)', async () => {
+    const priya = await createUserWithBook('Priya OTP', 'priya-otp@example.com', 'Clean Code');
+    const rahul = await createUserWithBook('Rahul OTP', 'rahul-otp@example.com', null);
+
+    const reqRes = await request(app)
+      .post('/api/v1/requests')
+      .set('Authorization', `Bearer ${rahul.token}`)
+      .send({ bookId: priya.book._id, requestType: 'borrow' });
+
+    const accRes = await request(app)
+      .patch(`/api/v1/requests/${reqRes.body.data.request._id}/accept`)
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send();
+    const txnId = accRes.body.data.transaction._id;
+
+    const borrowerView = await request(app)
+      .get(`/api/v1/transactions/${txnId}`)
+      .set('Authorization', `Bearer ${rahul.token}`);
+    const validOtp = borrowerView.body.data.transaction.myHandoverOtp;
+    const wrongOtp = validOtp === '0000' ? '1111' : '0000';
+
+    for (let i = 1; i <= 4; i += 1) {
+      const failRes = await request(app)
+        .patch(`/api/v1/transactions/${txnId}/handover`)
+        .set('Authorization', `Bearer ${priya.token}`)
+        .send({ otp: wrongOtp });
+      expect(failRes.status).toBe(400);
+      expect(failRes.body.code).toBe('INVALID_HANDOVER_OTP');
+    }
+
+    // 5th failed attempt triggers 15-minute lockout (429 OTP_LOCKED)
+    const fifthFail = await request(app)
+      .patch(`/api/v1/transactions/${txnId}/handover`)
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send({ otp: wrongOtp });
+    expect(fifthFail.status).toBe(429);
+    expect(fifthFail.body.code).toBe('OTP_LOCKED');
+
+    // Even valid OTP is blocked while locked
+    const lockedRes = await request(app)
+      .patch(`/api/v1/transactions/${txnId}/handover`)
+      .set('Authorization', `Bearer ${priya.token}`)
+      .send({ otp: validOtp });
+    expect(lockedRes.status).toBe(429);
+    expect(lockedRes.body.code).toBe('OTP_LOCKED');
+  });
 });

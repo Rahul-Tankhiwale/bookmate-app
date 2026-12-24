@@ -12,7 +12,7 @@ function getSiteOrigin() {
   if (typeof window !== 'undefined' && window.location?.origin) {
     return window.location.origin;
   }
-  return 'https://bookmate.pages.dev';
+  return 'https://bookmate-app.pages.dev';
 }
 
 function upsertMeta(attrName, attrValue, content) {

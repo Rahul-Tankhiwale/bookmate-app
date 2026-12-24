@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
 
 function seoSiteUrlPlugin(siteUrl) {
-  const DEFAULT_ORIGIN = 'https://bookmate.pages.dev';
+  const DEFAULT_ORIGIN = 'https://bookmate-app.pages.dev';
   const normalized = (siteUrl || DEFAULT_ORIGIN).trim().replace(/\/+$/, '');
 
   return {
@@ -30,6 +30,21 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), seoSiteUrlPlugin(env.VITE_SITE_URL)],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('leaflet')) return 'vendor-map';
+            if (id.includes('@mui') || id.includes('@emotion')) return 'vendor-mui';
+            if (id.includes('react-dom') || id.includes('react-router') || id.includes('/react/')) {
+              return 'vendor-react';
+            }
+            if (id.includes('axios') || id.includes('qrcode')) return 'vendor-utils';
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       proxy: {

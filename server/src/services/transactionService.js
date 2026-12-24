@@ -9,6 +9,9 @@ import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
 import { createNotificationSafe } from './notificationService.js';
 
+const MAX_OTP_ATTEMPTS = 5;
+const OTP_LOCKOUT_MINUTES = 15;
+
 export function generateFourDigitOtp() {
   return String(crypto.randomInt(1000, 10000));
 }
@@ -22,12 +25,75 @@ function isMatchingOtp(expected, provided) {
   return crypto.timingSafeEqual(Buffer.from(cleanExpected), Buffer.from(cleanProvided));
 }
 
+async function verifyTransactionOtpOrLock({
+  transactionId,
+  attemptsField,
+  lockedUntilField,
+  expectedOtp,
+  providedOtp,
+  lockedUntil,
+  codeLabel,
+  invalidCode,
+  invalidMessage,
+}) {
+  if (!expectedOtp) return;
+
+  const now = new Date();
+  if (lockedUntil && new Date(lockedUntil) > now) {
+    throw new AppError(
+      429,
+      `Too many incorrect ${codeLabel} attempts. Please wait ${OTP_LOCKOUT_MINUTES} minutes before trying again.`,
+      'OTP_LOCKED'
+    );
+  }
+
+  if (isMatchingOtp(expectedOtp, providedOtp)) {
+    return;
+  }
+
+  const incremented = await BorrowTransaction.findByIdAndUpdate(
+    transactionId,
+    { $inc: { [attemptsField]: 1 } },
+    { new: true }
+  ).lean();
+
+  const currentAttempts = incremented?.[attemptsField] || 1;
+  if (currentAttempts >= MAX_OTP_ATTEMPTS) {
+    await BorrowTransaction.findByIdAndUpdate(transactionId, {
+      $set: {
+        [lockedUntilField]: new Date(Date.now() + OTP_LOCKOUT_MINUTES * 60 * 1000),
+        [attemptsField]: 0,
+      },
+    });
+    throw new AppError(
+      429,
+      `Too many incorrect ${codeLabel} attempts (${MAX_OTP_ATTEMPTS}/${MAX_OTP_ATTEMPTS}). Temporarily locked for ${OTP_LOCKOUT_MINUTES} minutes.`,
+      'OTP_LOCKED'
+    );
+  }
+
+  const remaining = MAX_OTP_ATTEMPTS - currentAttempts;
+  throw new AppError(
+    400,
+    `${invalidMessage} (${remaining} attempt${remaining === 1 ? '' : 's'} remaining before temporary lockout.)`,
+    invalidCode
+  );
+}
+
 export function sanitizeTransactionForRole(txnDoc, viewerId) {
   const raw = typeof txnDoc?.toObject === 'function' ? txnDoc.toObject() : { ...txnDoc };
   const ownerStr = raw.ownerId?._id?.toString() || raw.ownerId?.toString();
   const viewerRole = ownerStr === viewerId ? 'owner' : 'borrower';
 
-  const { handoverOtp, returnOtp, ...safe } = raw;
+  const {
+    handoverOtp,
+    returnOtp,
+    handoverOtpAttempts: _ha,
+    handoverOtpLockedUntil: _hl,
+    returnOtpAttempts: _ra,
+    returnOtpLockedUntil: _rl,
+    ...safe
+  } = raw;
 
   return {
     ...safe,
@@ -263,13 +329,17 @@ export async function confirmHandover(ownerId, transactionId, otp = '') {
       'INVALID_HANDOVER_STATE'
     );
   }
-  if (existing.handoverOtp && !isMatchingOtp(existing.handoverOtp, otp)) {
-    throw new AppError(
-      400,
-      'Invalid 4-digit Handover Code. Ask the borrower to show the code on their screen.',
-      'INVALID_HANDOVER_OTP'
-    );
-  }
+  await verifyTransactionOtpOrLock({
+    transactionId,
+    attemptsField: 'handoverOtpAttempts',
+    lockedUntilField: 'handoverOtpLockedUntil',
+    expectedOtp: existing.handoverOtp,
+    providedOtp: otp,
+    lockedUntil: existing.handoverOtpLockedUntil,
+    codeLabel: 'Handover Code',
+    invalidCode: 'INVALID_HANDOVER_OTP',
+    invalidMessage: 'Invalid 4-digit Handover Code. Ask the borrower to show the code on their screen.',
+  });
 
   const now = new Date();
   const dueDate = new Date(
@@ -296,6 +366,8 @@ export async function confirmHandover(ownerId, transactionId, otp = '') {
             handoverAt: now,
             dueDate,
             returnOtp: generatedReturnOtp,
+            handoverOtpAttempts: 0,
+            handoverOtpLockedUntil: null,
           },
         },
         { new: true, session }
@@ -361,13 +433,17 @@ export async function initiateReturn(borrowerId, transactionId, returnNotes = ''
       'INVALID_RETURN_STATE'
     );
   }
-  if (existing.returnOtp && !isMatchingOtp(existing.returnOtp, otp)) {
-    throw new AppError(
-      400,
-      'Invalid 4-digit Return Code. Ask the book owner to show the Return Code on their screen.',
-      'INVALID_RETURN_OTP'
-    );
-  }
+  await verifyTransactionOtpOrLock({
+    transactionId,
+    attemptsField: 'returnOtpAttempts',
+    lockedUntilField: 'returnOtpLockedUntil',
+    expectedOtp: existing.returnOtp,
+    providedOtp: otp,
+    lockedUntil: existing.returnOtpLockedUntil,
+    codeLabel: 'Return Code',
+    invalidCode: 'INVALID_RETURN_OTP',
+    invalidMessage: 'Invalid 4-digit Return Code. Ask the book owner to show the Return Code on their screen.',
+  });
 
   const now = new Date();
   const updated = await BorrowTransaction.findOneAndUpdate(
@@ -378,6 +454,8 @@ export async function initiateReturn(borrowerId, transactionId, returnNotes = ''
         borrowerMarkedReturnedAt: now,
         returnOtpVerifiedAt: existing.returnOtp ? now : null,
         returnNotes,
+        returnOtpAttempts: 0,
+        returnOtpLockedUntil: null,
       },
     },
     { new: true }
